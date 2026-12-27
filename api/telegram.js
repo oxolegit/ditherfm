@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { sign, verify, telegram, trackFrom, privateSender } from '../lib/telegram.js';
 
 const MAX = 20 * 1024 * 1024, SESSION = 90 * 86400;
@@ -13,14 +14,30 @@ export async function POST(request) {
     if (headers.get('sec-fetch-site') && headers.get('sec-fetch-site') !== 'same-origin') return answer(403);
     if (action === 'disconnect') return answer(204, { 'Set-Cookie': sessionCookie('', 0) });
     if (!token) return answer(503);
+    const allowed = process.env.TELEGRAM_OWNER_ID;
+    if (action === 'begin') {
+        if (!/^\d{1,16}$/.test(allowed || '')) return answer(503);
+        const nonce = randomBytes(18).toString('base64url');
+        try {
+            const bot = await telegram(token, 'getMe');
+            return answer(200, {
+                'X-Link': sign(token, 'pair:' + allowed, nonce, 600), 'X-Bot': bot.username,
+            });
+        } catch { return answer(502); }
+    }
     if (action === 'connect') {
-        const nonce = verify(token, 'link', headers.get('x-link'));
+        const link = headers.get('x-link');
+        const nonce = (allowed && verify(token, 'pair:' + allowed, link)) || verify(token, 'link', link);
         if (!nonce) return answer(401);
         try {
             const updates = await telegram(token, 'getUpdates', { limit: 100, timeout: 0, allowed_updates: ['message'] });
-            const match = updates.find(({ message }) => privateSender(message) && message.text === '/start ' + nonce);
+            const match = updates.find(({ message }) => {
+                const sender = privateSender(message);
+                return sender && (!allowed || sender === allowed) && message.text === '/start ' + nonce;
+            });
             if (!match) {
                 if (updates.length === 100) return answer(409);
+                if (headers.get('x-waiting') === '1') return answer(202);
                 const bot = await telegram(token, 'getMe');
                 return answer(202, { 'X-Bot': bot.username });
             }
@@ -31,7 +48,7 @@ export async function POST(request) {
     if (action !== 'next') return answer(400);
     const entry = headers.get('cookie')?.split(/;\s*/).find((s) => s.startsWith(cookie + '='));
     const owner = verify(token, 'session', entry?.slice(cookie.length + 1));
-    if (!owner) return answer(401);
+    if (!owner || (allowed && owner !== allowed)) return answer(401);
     // Acknowledge only updates that the browser has already handled. An expired
     // cursor falls back to the first pending update, even after long idle periods.
     const cursor = 'offset:' + owner;

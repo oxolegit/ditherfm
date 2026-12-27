@@ -28,11 +28,11 @@ Requires a browser with WebGL2. Local files stay in the browser. The optional Te
 
 ## Personal Telegram inbox
 
-Use a dedicated bot and one receiving browser. Create the bot with [BotFather](https://t.me/BotFather). Set `TELEGRAM_BOT_TOKEN` as a sensitive Production variable on Vercel before deploying and in your ignored local `.env.local` for pairing. Keep the token and pairing links private. Never serve your environment files.
+Create a dedicated bot with [BotFather](https://t.me/BotFather). Before deploying, set two sensitive Production variables in Vercel. Use `TELEGRAM_BOT_TOKEN` for the bot token and `TELEGRAM_OWNER_ID` for your numeric Telegram user ID. Only the configured account can approve a browser or deliver tracks. Keep the token and pairing commands private.
 
-1. With Node.js 22 or newer, run `npm run telegram:link` in the project directory.
-2. Open the private player link from the terminal within ten minutes. It targets `https://dither.mslv.space`. For a fork, set your own trusted production origin in the pairing script.
-3. Click **Open bot** below the player, press **Start** in Telegram and return to the tab. The server checks for the exact random challenge in a private chat. The page removes the credential from the URL and uses an HttpOnly cookie for 90 days. **Disconnect** clears the cookie on this browser.
+1. Click **Connect Telegram** below the player on the site.
+2. Click **Open bot**, press **Start** in Telegram and return to the tab. If Telegram opens an existing chat without a Start button, copy the command from the player and send it to the bot within ten minutes. Only use commands generated in your own browser.
+3. Wait for **Telegram connected**. The server checks for the exact random challenge in your private chat and uses an HttpOnly cookie for 90 days. **Disconnect** clears the cookie on this browser.
 4. Send audio, voice messages or audio documents up to 20 MB to the bot. Keep the paired tab visible. Incoming tracks join the playlist without interrupting playback. Press Play to start the first one.
 
 The browser polls about every five seconds. The [Telegram Bot API](https://core.telegram.org/bots/api#getupdates) keeps pending updates for up to 24 hours. Updates are consumed by the first paired browser to handle them. This is a delivery queue, not a permanent library. Reloading clears tracks already delivered to the in-memory playlist. Rotate the bot token and redeploy to revoke all existing sessions.

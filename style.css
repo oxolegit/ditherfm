@@ -440,6 +440,26 @@ button:disabled {
     min-width: 6.5rem;
 }
 
+#telegram, #tgStart, #tgManual {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+#tgManual {
+    flex-basis: 100%;
+}
+
+#tgCommand {
+    user-select: all;
+    overflow-wrap: anywhere;
+}
+
+#tgStatus:empty {
+    display: none;
+}
+
 #youtube .row {
     margin-top: 0.4rem;
 }

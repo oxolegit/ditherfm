@@ -26,91 +26,136 @@ export async function receive(cursor, add, signal) {
 }
 
 export async function startTelegram(add, t) {
-    const link = location.hash.match(/^#telegram=([\w.-]+)$/)?.[1];
-    if (link) history.replaceState(null, '', location.pathname + location.search);
-    if (!link) {
-        try { if (!localStorage.getItem(storage)) return; } catch { return; }
-    }
-    const box = document.getElementById('telegram'), status = document.getElementById('tgStatus');
-    const controller = new AbortController();
-    const { signal } = controller;
-    let timer, delay = 5000;
-    const show = (key) => {
-        status.dataset.i18n = key;
-        status.textContent = t()[key];
+    const $ = (name) => document.getElementById('tg' + name);
+    const start = $('Start'), stop = $('Disconnect'), pair = $('Pair'), manual = $('Manual');
+    const label = (element, key) => {
+        element.dataset.i18n = key;
+        element.textContent = t()[key] || '';
     };
-    box.hidden = false;
-    window.addEventListener('storage', (event) => {
-        if (event.key === storage && !event.newValue) {
-            controller.abort();
-            clearTimeout(timer);
-            box.hidden = true;
-        }
-    });
-    document.getElementById('tgDisconnect').onclick = async () => {
-        controller.abort();
+    const show = (key) => label($('Status'), key);
+    let timer, controller;
+    function reset(key = '') {
+        controller?.abort();
         clearTimeout(timer);
+        start.hidden = false;
+        stop.hidden = pair.hidden = manual.hidden = true;
+        pair.removeAttribute('href');
+        $('Command').textContent = '';
+        show(key);
+    }
+    function expire() {
         localStorage.removeItem(storage);
-        box.hidden = true;
-        await post('disconnect').catch(() => {});
-    };
-    async function connect() {
+        reset('tgExpired');
+    }
+    stop.onclick = async () => {
+        reset();
+        start.disabled = true;
         try {
-            const response = await post('connect', { 'X-Link': link }, signal);
-            const pair = document.getElementById('tgPair');
-            if (response.status === 202) {
-                const username = response.headers.get('X-Bot');
-                if (!/^[\w]{5,32}$/.test(username)) return show('tgError');
-                pair.href = 'https://t.me/' + username + '?start=' + link.split('.')[0];
-                pair.hidden = false;
-                show('tgWaiting');
-                timer = setTimeout(connect, 5000);
-                return;
-            }
-            pair.hidden = true;
-            if (response.status !== 204) return show(response.status === 401 ? 'tgExpired' : 'tgError');
-            localStorage.setItem(storage, 'ready');
-            show('tgReady');
-            await poll();
+            localStorage.removeItem(storage);
+            await post('disconnect');
+        } catch { show('tgError'); }
+        finally { start.disabled = false; }
+    };
+    $('Copy').onclick = async () => {
+        try {
+            await navigator.clipboard.writeText($('Command').textContent);
+            label($('Copy'), 'tgCopied');
         } catch {
-            if (!signal.aborted) {
+            const range = document.createRange();
+            range.selectNodeContents($('Command'));
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+        }
+    };
+    window.addEventListener('storage', (event) => {
+        if (event.key === storage && !event.newValue) reset();
+    });
+
+    function run(mode, link) {
+        reset();
+        controller = new AbortController();
+        const { signal } = controller;
+        start.hidden = true;
+        stop.hidden = false;
+        label(stop, 'tgCancel');
+        show('tgBegin');
+        let delay = 5000;
+        const later = (fn, ms) => {
+            if (!signal.aborted) timer = setTimeout(fn, ms);
+        };
+        function connected() {
+            pair.hidden = manual.hidden = true;
+            $('Command').textContent = '';
+            pair.removeAttribute('href');
+            label(stop, 'tgDisconnect');
+            show('tgReady');
+            poll();
+        }
+        async function connect() {
+            try {
+                const first = !link;
+                const response = first ? await post('begin', {}, signal)
+                    : await post('connect', { 'X-Link': link, 'X-Waiting': pair.hidden ? '0' : '1' }, signal);
+                if (signal.aborted) return;
+                if (response.status === 401) return expire();
+                if (first && response.status === 200) link = response.headers.get('X-Link');
+                else if (response.status === 204) {
+                    localStorage.setItem(storage, 'ready');
+                    return connected();
+                } else if (response.status !== 202) return reset('tgError');
+
+                if (pair.hidden) {
+                    const username = response.headers.get('X-Bot');
+                    const nonce = link?.split('.')[0];
+                    if (!/^[\w]{5,32}$/.test(username || '') || !/^[\w-]{1,64}$/.test(nonce || '')) return reset('tgError');
+                    pair.href = 'https://t.me/' + username + '?start=' + nonce;
+                    $('Command').textContent = '/start ' + nonce;
+                    label($('Copy'), 'tgCopy');
+                    pair.hidden = manual.hidden = false;
+                }
+                show('tgWaiting');
+                later(connect, 4000);
+            } catch {
+                if (signal.aborted) return;
+                if (!link || pair.hidden) return reset('tgError');
                 show('tgRetry');
-                timer = setTimeout(connect, 10000);
+                later(connect, 10000);
             }
         }
+        async function pull() {
+            const saved = localStorage.getItem(storage);
+            if (!saved || signal.aborted) return;
+            const result = await receive(saved === 'ready' ? '' : saved, add, signal);
+            if (signal.aborted) return;
+            if (result.status === 'tgExpired') return expire();
+            show(result.status);
+            localStorage.setItem(storage, result.cursor || 'ready');
+            delay = result.status === 'tgAdded' ? 1000 : 5000;
+        }
+        async function poll() {
+            if (signal.aborted) return;
+            if (document.hidden) return later(poll, 5000);
+            try {
+                if (navigator.locks) {
+                    await navigator.locks.request(storage, { ifAvailable: true }, (lock) => lock && pull());
+                } else await pull();
+            } catch {
+                if (signal.aborted) return;
+                show('tgRetry');
+                delay = Math.min(60000, delay * 2);
+            }
+            later(poll, delay);
+        }
+        if (mode === 'resume') connected();
+        else connect();
     }
 
-    async function pull() {
-        const saved = localStorage.getItem(storage);
-        if (!saved || signal.aborted) return;
-        const result = await receive(saved === 'ready' ? '' : saved, add, signal);
-        if (signal.aborted) return;
-        show(result.status);
-        if (result.status === 'tgExpired') {
-            localStorage.removeItem(storage);
-            return;
-        }
-        localStorage.setItem(storage, result.cursor || 'ready');
-        delay = result.status === 'tgAdded' ? 1000 : 5000;
-    }
-    async function poll() {
-        if (signal.aborted || !localStorage.getItem(storage)) return;
-        if (document.hidden) {
-            timer = setTimeout(poll, 5000);
-            return;
-        }
-        try {
-            if (navigator.locks) {
-                await navigator.locks.request(storage, { ifAvailable: true }, (lock) => lock && pull());
-            } else await pull();
-        } catch {
-            if (signal.aborted) return;
-            show('tgRetry');
-            delay = Math.min(60000, delay * 2);
-        }
-        if (!signal.aborted && localStorage.getItem(storage)) timer = setTimeout(poll, delay);
-    }
-    if (link) return connect();
-    show('tgReady');
-    await poll();
+    start.onclick = () => run('begin');
+    const link = location.hash.match(/^#telegram=([\w.-]+)$/)?.[1];
+    if (link) history.replaceState(null, '', location.pathname + location.search);
+    try {
+        if (localStorage.getItem(storage)) run('resume');
+        else if (link) run('begin', link);
+    } catch { show('tgError'); }
 }

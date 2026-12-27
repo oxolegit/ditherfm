@@ -139,10 +139,21 @@
                 <button type="button" class="ghost" id="fullscreen" data-i18n="fullscreen">Во весь экран</button>
             </div>
 
-            <div class="queue-head" id="telegram" hidden>
+            <div id="telegram">
+                <button class="ghost small" id="tgStart" type="button">
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M1 7 15 1 11 15 7 10 1 7ZM7 10 12 4"/>
+                    </svg>
+                    <span data-i18n="tgStart">Подключить Telegram</span>
+                </button>
                 <span id="tgStatus" class="note" role="status"></span>
                 <a id="tgPair" hidden target="_blank" rel="noopener noreferrer" data-i18n="tgPair">Открыть бота</a>
-                <button class="ghost small" id="tgDisconnect" type="button" data-i18n="tgDisconnect">Отключить</button>
+                <button class="ghost small" id="tgDisconnect" hidden type="button" data-i18n="tgDisconnect">Отключить</button>
+                <div id="tgManual" class="note" hidden>
+                    <span data-i18n="tgManual">Если кнопки «Запустить» нет, отправьте боту команду</span>
+                    <code id="tgCommand"></code>
+                    <button class="ghost small" id="tgCopy" type="button" data-i18n="tgCopy">Копировать</button>
+                </div>
             </div>
 
             <form id="youtube" hidden>

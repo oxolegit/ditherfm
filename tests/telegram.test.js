@@ -7,6 +7,7 @@ import { receive } from '../audio/telegram.js';
 
 const token = randomBytes(32).toString('hex');
 process.env.TELEGRAM_BOT_TOKEN = token;
+delete process.env.TELEGRAM_OWNER_ID;
 const owner = '12345';
 const message = {
     chat: { id: 12345, type: 'private' }, from: { id: 12345 }, message_id: 17,
@@ -32,6 +33,36 @@ test('pairing requires the matching private Start command in Telegram', async (t
     const res = await call('connect', headers);
     assert.equal(res.status, 204);
     assert.match(res.headers.get('set-cookie'), /HttpOnly; Secure; SameSite=Strict/);
+});
+
+test('public pairing is restricted to the configured Telegram owner', async (t) => {
+    const updates = [];
+    t.mock.method(globalThis, 'fetch', async (url) => Response.json({
+        ok: true, result: url.endsWith('/getMe') ? { username: 'testbot' } : updates,
+    }));
+    assert.equal((await call('begin')).status, 503);
+    process.env.TELEGRAM_OWNER_ID = owner;
+    t.after(() => { delete process.env.TELEGRAM_OWNER_ID; });
+    const begin = await call('begin'), ticket = begin.headers.get('x-link');
+    assert.equal(begin.status, 200);
+    assert.equal(begin.headers.get('x-bot'), 'testbot');
+    assert.ok(!ticket.includes(token));
+    assert.notEqual(ticket, (await call('begin')).headers.get('x-link'));
+    const nonce = verify(token, 'pair:' + owner, ticket);
+    assert.match(nonce, /^[\w-]{24}$/);
+    const headers = { 'X-Link': ticket, 'X-Waiting': '1' };
+    const text = '/start ' + nonce;
+    updates.push({ message: { text, from: { id: 21 }, chat: { id: 21, type: 'private' } } });
+    const denied = await call('connect', headers);
+    assert.equal(denied.status, 202);
+    assert.ok(!denied.headers.has('set-cookie'));
+    updates.push({ message: { ...message, text } });
+    const ok = await call('connect', headers);
+    assert.equal(ok.status, 204);
+    const cookie = ok.headers.get('set-cookie').split(';')[0];
+    process.env.TELEGRAM_OWNER_ID = '999';
+    assert.equal((await call('next', { cookie })).status, 401);
+    assert.equal((await call('connect', headers)).status, 401);
 });
 
 test('links expire and cannot be used as sessions or acknowledgements', async () => {
