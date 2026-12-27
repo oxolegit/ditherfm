@@ -24,11 +24,22 @@ A music visualizer in the spirit of MilkDrop and projectM, drawn with two-color 
 
 Hotkeys: Space — pause, ← → — seek, ↑ ↓ — track, − + — volume, M — mute, N — next preset, R — random, L — lock, F — fullscreen.
 
-Requires a browser with WebGL2. Audio from streaming services (Spotify, etc.) isn't accessible to websites, so only files work.
+Requires a browser with WebGL2. Local files stay in the browser. The optional Telegram inbox streams files you send to your bot through a Vercel Function.
+
+## Personal Telegram inbox
+
+Use a dedicated bot and one receiving browser. Create the bot with [BotFather](https://t.me/BotFather). Set `TELEGRAM_BOT_TOKEN` as a sensitive Production variable on Vercel before deploying and in your ignored local `.env.local` for pairing. Keep the token and pairing links private. Never serve your environment files.
+
+1. With Node.js 22 or newer, run `npm run telegram:link` in the project directory.
+2. Open the private player link from the terminal within ten minutes. It targets `https://dither.mslv.space`. For a fork, set your own trusted production origin in the pairing script.
+3. Click **Open bot** below the player, press **Start** in Telegram and return to the tab. The server checks for the exact random challenge in a private chat. The page removes the credential from the URL and uses an HttpOnly cookie for 90 days. **Disconnect** clears the cookie on this browser.
+4. Send audio, voice messages or audio documents up to 20 MB to the bot. Keep the paired tab visible. Incoming tracks join the playlist without interrupting playback. Press Play to start the first one.
+
+The browser polls about every five seconds. The [Telegram Bot API](https://core.telegram.org/bots/api#getupdates) keeps pending updates for up to 24 hours. Updates are consumed by the first paired browser to handle them. This is a delivery queue, not a permanent library. Reloading clears tracks already delivered to the in-memory playlist. Rotate the bot token and redeploy to revoke all existing sessions.
 
 ## Running
 
-No build step: it's a static site built on ES modules with no dependencies.
+The basic player uses static ES modules with no build step. For local testing without Telegram, serve a clean checkout that contains no secrets.
 
 ```sh
 npx serve .
@@ -36,7 +47,7 @@ npx serve .
 
 ![Player interface](docs/interface.png)
 
-Browser-free checks (bands and beats, nightcore settings, WAV, MP3, playlist, presets, transitions):
+Browser-free checks include audio, export, playlists, visual presets and a simulated Telegram inbox.
 
 ```sh
 npm test

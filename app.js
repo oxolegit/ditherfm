@@ -4,6 +4,7 @@ import { Engine, MODES, LIMITS, modeOf, semitones, clampSetting } from './audio/
 import { createFeatures } from './audio/features.js';
 import { Playlist } from './audio/playlist.js';
 import { youtubeId } from './audio/youtube.js';
+import { startTelegram } from './audio/telegram.js';
 import { renderTrack } from './audio/wav.js';
 import { Pipeline } from './viz/pipeline.js';
 import { VideoRecorder, videoTypes, VIDEO_SIZES, VIDEO_FPS, defaultVideo, parseSize, videoBitrate } from './viz/record.js';
@@ -128,11 +129,11 @@ function fail(message) {
     failTimer = setTimeout(() => (els.fail.hidden = true), 3500);
 }
 
-function addFiles(files) {
+function addFiles(files, autoplay = true) {
     const hadTrack = !!playlist.current;
     if (!playlist.add(files)) return fail(t().notAudio);
     // On the radio new files only join the queue.
-    if (!hadTrack && !engine.radio) load(true);
+    if (!hadTrack && !engine.radio) load(autoplay);
     renderQueue();
 }
 
@@ -835,6 +836,7 @@ document.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('clic
 buildPalettes();
 buildVideoOptions();
 setLang(state.lang);
+startTelegram((file) => addFiles([file], false), t).catch(() => fail(t().tgError));
 renderLook();
 director.set(presetFromId(state.preset) || PRESETS[Math.floor(Math.random() * PRESETS.length)], { instant: true });
 if (pipeline) {

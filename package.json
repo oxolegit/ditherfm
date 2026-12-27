@@ -6,6 +6,7 @@
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
-    "test": "node tests/run.js"
+    "telegram:link": "node --env-file=.env.local tools/telegram-link.js",
+    "test": "node tests/run.js && node --test tests/telegram.test.js"
   }
 }
