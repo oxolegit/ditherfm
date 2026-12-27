@@ -31,7 +31,8 @@ const els = {
     modes: $('modes'), rate: $('rate'), rateOut: $('rateOut'), bass: $('bass'), bassOut: $('bassOut'), reverb: $('reverb'), reverbOut: $('reverbOut'),
     preset: $('preset'), nextPreset: $('nextPreset'), randomPreset: $('randomPreset'), lock: $('lock'),
     palettes: $('palettes'), customColors: $('customColors'), inkColor: $('inkColor'), paperColor: $('paperColor'),
-    dither: $('dither'), px: $('px'), pxOut: $('pxOut'), wav: $('wav'), video: $('video'), videoSize: $('videoSize'), videoFps: $('videoFps'), videoCodec: $('videoCodec'), videoHint: $('videoHint'),
+    dither: $('dither'), px: $('px'), pxOut: $('pxOut'), wav: $('wav'), mp3: $('mp3'),
+    video: $('video'), videoSize: $('videoSize'), videoFps: $('videoFps'), videoCodec: $('videoCodec'), videoHint: $('videoHint'),
     frame: $('frame'), view: $('view'), empty: $('empty'), dropHint: $('dropHint'), fail: $('fail'), files: $('files'), moreFiles: $('moreFiles'),
     meta: $('meta'), play: $('play'), prev: $('prev'), next: $('next'), seek: $('seek'), time: $('time'), fullscreen: $('fullscreen'),
     radio: $('radio'), radioStart: $('radioStart'),
@@ -183,7 +184,7 @@ function renderTransport() {
     const radio = !!engine.radio, has = !!playlist.current || radio;
     els.play.disabled = !has;
     els.seek.disabled = els.prev.disabled = els.next.disabled = !has || radio;
-    els.wav.disabled = !playlist.current || radio || exporting;
+    els.wav.disabled = els.mp3.disabled = !playlist.current || radio || !!exporting;
     els.radio.setAttribute('aria-pressed', String(radio));
     els.rate.disabled = radio;
     els.rate.title = radio ? t().radioSpeed : '';
@@ -349,8 +350,8 @@ if ('mediaSession' in navigator) {
     ms.setActionHandler('nexttrack', () => step(1));
 }
 
-// ─── WAV export ─────────────────────────────────────────────────────────────────────
-let exporting = false;
+// ─── Audio export ───────────────────────────────────────────────────────────────────
+let exporting = null, audioProgress = 0;
 
 // "Track (nightcore).wav", or the speed for a hand-tuned mix.
 function exportName(item, settings, ext) {
@@ -367,24 +368,32 @@ function download(blob, name) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-els.wav.addEventListener('click', async () => {
+function showAudioProgress(p) {
+    audioProgress = p;
+    els[exporting].textContent = t().audioBusy.replace('{p}', Math.round(p * 100));
+}
+
+async function exportAudio(format) {
     const item = playlist.current;
-    if (!item || exporting) return;
-    exporting = true;
-    els.wav.disabled = true;
+    if (!item || engine.radio || exporting) return;
+    exporting = format;
     const settings = { ...engine.settings };
-    const label = (p) => (els.wav.textContent = t().wavBusy.replace('{p}', Math.round(p * 100)));
-    label(0);
-    try {
-        const blob = await renderTrack(item.file, settings, label);
-        download(blob, exportName(item, settings, 'wav'));
-    } catch {
-        fail(t().wavError);
-    }
-    exporting = false;
-    els.wav.textContent = t().wav;
     renderTransport();
-});
+    showAudioProgress(0);
+    try {
+        const blob = await renderTrack(item.file, settings, showAudioProgress, format);
+        download(blob, exportName(item, settings, format));
+    } catch {
+        fail(t().audioError);
+    } finally {
+        exporting = null;
+        els[format].textContent = t()[format];
+        renderTransport();
+    }
+}
+
+els.wav.addEventListener('click', () => exportAudio('wav'));
+els.mp3.addEventListener('click', () => exportAudio('mp3'));
 
 // ─── Video export ───────────────────────────────────────────────────────────────────
 const types = videoTypes(), videoType = types[0] || null;
@@ -775,7 +784,7 @@ function setLang(lang) {
     renderVolume();
     renderQueue();
     renderTransport();
-    if (!exporting) els.wav.textContent = t().wav;
+    if (exporting) showAudioProgress(audioProgress);
     renderVideo();
 }
 document.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.lang)));

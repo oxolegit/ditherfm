@@ -209,6 +209,11 @@ legend output,
     padding: 0.3rem 0.5rem;
 }
 
+.audio-export .ghost {
+    padding-inline: 0.2rem;
+    white-space: nowrap;
+}
+
 select {
     width: 100%;
     background: transparent;

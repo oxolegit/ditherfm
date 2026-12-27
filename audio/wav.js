@@ -1,5 +1,5 @@
 // The nightcore version of a whole track, rendered offline through the same chain as playback
-// and saved as 16-bit PCM WAV.
+// and saved as 16-bit PCM WAV or MP3.
 import { buildChain, REVERB_TAIL } from './engine.js';
 
 // Interleaved 16-bit little-endian PCM with a canonical 44-byte header.
@@ -27,12 +27,32 @@ export function encodeWAV(channels, sampleRate) {
 export const renderedLength = (samples, sampleRate, { rate, reverb }) =>
     Math.ceil(samples / rate) + (reverb > 0 ? Math.round(REVERB_TAIL * sampleRate) : 0);
 
-// file → Blob (audio/wav). onProgress gets 0…1 where the browser can report it.
-export async function renderTrack(file, settings, onProgress = () => {}) {
-    const out = await renderAudio(file, settings, onProgress);
+// file → Blob. For MP3, reserve the second half of the progress bar for encoding.
+export async function renderTrack(file, settings, onProgress = () => {}, format = 'wav') {
+    const mp3 = format === 'mp3';
+    const out = await renderAudio(file, settings, mp3 ? (p) => onProgress(p / 2) : onProgress);
     const channels = [];
     for (let c = 0; c < out.numberOfChannels; c++) channels.push(out.getChannelData(c));
+    if (mp3) return renderMP3(channels, out.sampleRate, (p) => onProgress((1 + p) / 2));
     return new Blob([encodeWAV(channels, out.sampleRate)], { type: 'audio/wav' });
+}
+
+// Load the encoder only for MP3 exports. The worker takes ownership of the rendered PCM.
+async function renderMP3(channels, sampleRate, onProgress) {
+    const worker = new Worker(new URL('./mp3-worker.js', import.meta.url), { type: 'module' });
+    try {
+        return await new Promise((resolve, reject) => {
+            worker.onerror = worker.onmessageerror = reject;
+            worker.onmessage = ({ data }) => {
+                if (data.error) reject(new Error(data.error));
+                else if (data.blob) resolve(data.blob);
+                else onProgress(data.progress);
+            };
+            worker.postMessage({ channels, sampleRate }, channels.map((ch) => ch.buffer));
+        });
+    } finally {
+        worker.terminate();
+    }
 }
 
 // file → AudioBuffer with the sound settings applied, at the track's own rate or a given one.

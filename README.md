@@ -14,10 +14,10 @@ A music visualizer in the spirit of MilkDrop and projectM, drawn with two-color 
 - **Dithering.** Bayer 2/4/8, blue noise, IGN, dot and line halftone, threshold — right in the shader, with no flicker in motion. Pixel size from 1 to 8.
 - **Palettes.** Eight two-color pairs from [bitmap](https://bitmap.mslv.space) plus custom colors.
 - **Playlist.** Multiple files, advance to the next track, repeat.
-- **WAV export.** A nightcore version of the current track, rendered through the same chain used for playback.
+- **WAV and MP3 export.** Save the current track with the same speed, bass and reverb settings as playback. Choose 16-bit WAV or 320 kbps stereo MP3. MP3 encoding runs locally in a background worker.
 - **Video export.** The current track with its visuals, rendered frame by frame: the sound goes through the same chain as the WAV, each frame is drawn from it and encoded with WebCodecs at constant quality (H.264, HEVC or AV1, whatever the browser offers) into MP4. 1920×1080 at 60 fps on a computer and 1080×1920 on a phone by default; the frame rate is steady on any machine. The radio, and browsers without WebCodecs, record live with MediaRecorder instead.
 - **Lo-fi FM.** A shared generative radio: songs are written from a seed and synthesised in the browser, and what plays is a function of UTC time, so every listener hears the same bar at the same moment. Bass, reverb and the visuals apply; speed stays at ×1 to keep the air in sync.
-- **Volume** and a mute button; the visuals don't depend on volume, and the WAV is saved at full volume.
+- **Volume** and a mute button. Volume and mute affect only playback. The visuals and exported files stay at full level.
 - **Fullscreen**, Media Session (media keys), interface in Russian and English, settings are remembered.
 
 ![Visualisation recording](docs/demo.gif)
@@ -36,7 +36,7 @@ npx serve .
 
 ![Player interface](docs/interface.png)
 
-Browser-free checks (bands and beats, nightcore settings, WAV, playlist, presets, transitions):
+Browser-free checks (bands and beats, nightcore settings, WAV, MP3, playlist, presets, transitions):
 
 ```sh
 npm test
@@ -49,7 +49,9 @@ npm test
 | `audio/engine.js` | playback: speed without pitch correction → bass shelf → reverb → limiter |
 | `audio/features.js` | bass / mid / treb relative to average, smoothed versions, beats, waveform, spectrum |
 | `audio/playlist.js` | track queue |
-| `audio/wav.js` | offline track rendering and WAV encoder |
+| `audio/wav.js` | offline track rendering, WAV encoding and MP3 worker dispatch |
+| `audio/mp3.js`, `audio/mp3-worker.js` | block-based MP3 encoding in a worker |
+| `vendor/mp3-encoder.js` | [wasm-media-encoders](https://github.com/arseneyr/wasm-media-encoders) 0.7.0 (MIT), MP3 only, with [LAME](https://lame.sourceforge.io/) 3.100 ([license and sources](vendor/mp3-encoder.LICENSE)) |
 | `audio/lofi.js` | lo-fi FM: songs from a seed, the UTC schedule, synths and the scheduler |
 | `viz/gl.js` | WebGL2 wrappers: programs, buffers, ping-pong |
 | `viz/pipeline.js` | frame: feedback warp → wave → two-color dithering |

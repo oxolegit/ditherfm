@@ -1,8 +1,9 @@
-// Checks without a browser: audio analysis, beats, presets, the director, WAV, the queue.
+// Checks without a browser: audio analysis, beats, presets, the director, audio export, the queue.
 // Run with: node tests/run.js
 import { bandEnergies, createFeatures, logSpectrum } from '../audio/features.js';
 import { MODES, modeOf, semitones, clampSetting } from '../audio/engine.js';
 import { encodeWAV, renderedLength } from '../audio/wav.js';
+import { encodeMP3 } from '../audio/mp3.js';
 import { Playlist, trackName } from '../audio/playlist.js';
 import { DEFAULT_PARAMS } from '../viz/pipeline.js';
 import { PRESETS } from '../viz/presets.js';
@@ -84,6 +85,24 @@ check('settings are clamped', clampSetting('rate', 9) === 2 && clampSetting('bas
     check('WAV clips below −1', v.getInt16(46, true) === -0x8000);
     check('faster render is shorter', renderedLength(441000, 44100, { rate: 1.25, reverb: 0 }) === 352800);
     check('reverb adds its tail', renderedLength(441000, 44100, { rate: 1, reverb: 0.3 }) > 441000);
+}
+
+// MP3: one second spans a full encoding block and a partial one.
+{
+    const sr = 44100, tone = Float32Array.from({ length: sr }, (_, i) => 0.3 * Math.sin(2 * Math.PI * 440 * i / sr));
+    const progress = [];
+    const blob = await encodeMP3([tone, tone], sr, (p) => progress.push(p));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    check('MP3 MIME type', blob.type === 'audio/mpeg');
+    // MPEG-1 Layer III, 320 kbps, 44.1 kHz. Each frame can have one padding byte.
+    let offset = 0, frames = 0;
+    while (bytes[offset] === 0xff && bytes[offset + 1] === 0xfb && (bytes[offset + 2] & 0xfc) === 0xe0) {
+        offset += Math.floor(144 * 320000 / sr) + ((bytes[offset + 2] >> 1) & 1);
+        frames++;
+    }
+    check('MP3 contains complete 320 kbps frames', frames > 0 && offset === bytes.length);
+    check('MP3 includes the last samples and encoder delay', frames === Math.ceil(sr / 1152) + 1);
+    check('MP3 reports progress through completion', progress[0] > 0 && progress[0] < 1 && progress.at(-1) === 1);
 }
 
 // Queue.
