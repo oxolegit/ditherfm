@@ -3,6 +3,7 @@
 import { Engine, MODES, LIMITS, modeOf, semitones, clampSetting } from './audio/engine.js';
 import { createFeatures } from './audio/features.js';
 import { Playlist } from './audio/playlist.js';
+import { youtubeId } from './audio/youtube.js';
 import { renderTrack } from './audio/wav.js';
 import { Pipeline } from './viz/pipeline.js';
 import { VideoRecorder, videoTypes, VIDEO_SIZES, VIDEO_FPS, defaultVideo, parseSize, videoBitrate } from './viz/record.js';
@@ -314,6 +315,47 @@ for (const input of [els.files, els.moreFiles]) {
         input.value = '';
     });
 }
+
+// The optional local server enables this form for the configured channel.
+let importing = null;
+function importStatus(key) {
+    $('youtubeStatus').dataset.i18n = key;
+    $('youtubeStatus').textContent = t()[key] || '';
+}
+
+$('youtubeCancel').addEventListener('click', () => importing?.abort());
+$('youtubeUrl').addEventListener('input', () => importStatus(''));
+$('youtube').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (importing) return;
+    const input = $('youtubeUrl'), id = youtubeId(input.value);
+    if (!id) return importStatus('youtubeInvalid');
+    importing = new AbortController();
+    input.disabled = $('youtubeAdd').hidden = true;
+    $('youtubeCancel').hidden = false;
+    importStatus('youtubeBusy');
+    try {
+        const response = await fetch('/api/youtube/' + id, {
+            method: 'POST', headers: { 'X-Ditherfm': '1' }, signal: importing.signal,
+        });
+        if (response.status === 422) return importStatus('youtubeRejected');
+        if (response.status === 503) return importStatus('youtubeUnavailable');
+        const type = response.headers.get('Content-Type');
+        if (!response.ok || !type?.startsWith('audio/')) return importStatus('youtubeError');
+        const name = decodeURIComponent(response.headers.get('X-Track-Name') || id);
+        const blob = await response.blob();
+        if (!blob.size) return importStatus('youtubeError');
+        addFiles([new File([blob], name, { type })]);
+        input.value = '';
+        importStatus('youtubeAdded');
+    } catch (error) {
+        importStatus(error.name === 'AbortError' ? '' : 'youtubeError');
+    } finally {
+        importing = null;
+        input.disabled = $('youtubeAdd').hidden = false;
+        $('youtubeCancel').hidden = true;
+    }
+});
 
 // Files dropped anywhere on the page.
 let dragDepth = 0;

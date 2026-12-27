@@ -440,6 +440,28 @@ button:disabled {
     min-width: 6.5rem;
 }
 
+#youtube .row {
+    margin-top: 0.4rem;
+}
+
+#youtubeUrl {
+    min-width: 0;
+    flex: 1;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding-block: 0.3rem;
+}
+
+#youtube .ghost {
+    flex: none;
+}
+
+#youtubeNotice,
+#youtubeStatus:not(:empty) {
+    margin-top: 0.4rem;
+}
+
 /* ─── Playlist ───────────────────────────────────────────────────────────────────── */
 .queue {
     display: flex;

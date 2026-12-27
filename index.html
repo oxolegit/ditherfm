@@ -139,6 +139,17 @@
                 <button type="button" class="ghost" id="fullscreen" data-i18n="fullscreen">Во весь экран</button>
             </div>
 
+            <form id="youtube" hidden>
+                <label for="youtubeUrl" data-i18n="youtube">Импорт со своего канала YouTube</label>
+                <div class="row">
+                    <input type="url" required id="youtubeUrl" aria-describedby="youtubeNotice" placeholder="https://youtu.be/…" autocomplete="off" spellcheck="false" maxlength="2048">
+                    <button class="ghost" type="submit" id="youtubeAdd" data-i18n="youtubeAdd">Добавить</button>
+                    <button class="ghost" type="button" id="youtubeCancel" hidden data-i18n="youtubeCancel">Отмена</button>
+                </div>
+                <p id="youtubeNotice" class="note muted" data-i18n="youtubeNotice">Импортируйте только треки, которые вам разрешено бесплатно скачивать и изменять.</p>
+                <p id="youtubeStatus" class="note muted" role="status"></p>
+            </form>
+
             <div class="queue" id="queue" hidden>
                 <div class="queue-head">
                     <span data-i18n="playlist">Плейлист</span>
