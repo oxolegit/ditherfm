@@ -162,6 +162,14 @@ export class Engine {
         this.radio = null;
     }
 
+    unload() {
+        this.audio.pause();
+        this.audio.removeAttribute('src');
+        this.audio.load();
+        if (this.url) URL.revokeObjectURL(this.url);
+        this.url = this.file = this.buffer = this.decoding = null;
+    }
+
     load(file) {
         if (this.url) URL.revokeObjectURL(this.url);
         this.url = URL.createObjectURL(file);

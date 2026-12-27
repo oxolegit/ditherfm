@@ -149,11 +149,11 @@
                 <span id="tgStatus" class="note" role="status"></span>
                 <a id="tgPair" hidden target="_blank" rel="noopener noreferrer" data-i18n="tgPair">Открыть бота</a>
                 <button class="ghost small" id="tgDisconnect" hidden type="button" data-i18n="tgDisconnect">Отключить</button>
-                <div id="tgManual" class="note" hidden>
-                    <span data-i18n="tgManual">Если кнопки «Запустить» нет, отправьте боту команду</span>
-                    <code id="tgCommand"></code>
-                    <button class="ghost small" id="tgCopy" type="button" data-i18n="tgCopy">Копировать</button>
-                </div>
+                <form id="tgManual" hidden>
+                    <input id="tgCode" required autocomplete="one-time-code" spellcheck="false" autocapitalize="off"
+                        data-i18n-attr="placeholder:tgCode;aria-label:tgCode" placeholder="Код из Telegram" aria-label="Код из Telegram">
+                    <button class="primary" id="tgConfirm" type="submit" data-i18n="tgConfirm">Подключить</button>
+                </form>
             </div>
 
             <form id="youtube" hidden>

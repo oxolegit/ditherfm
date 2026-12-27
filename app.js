@@ -4,7 +4,7 @@ import { Engine, MODES, LIMITS, modeOf, semitones, clampSetting } from './audio/
 import { createFeatures } from './audio/features.js';
 import { Playlist } from './audio/playlist.js';
 import { youtubeId } from './audio/youtube.js';
-import { startTelegram } from './audio/telegram.js';
+import { startTelegram, telegramFile, removeTelegram } from './audio/telegram.js';
 import { renderTrack } from './audio/wav.js';
 import { Pipeline } from './viz/pipeline.js';
 import { VideoRecorder, videoTypes, VIDEO_SIZES, VIDEO_FPS, defaultVideo, parseSize, videoBitrate } from './viz/record.js';
@@ -137,11 +137,47 @@ function addFiles(files, autoplay = true) {
     renderQueue();
 }
 
-function load(autoplay) {
+let pendingTrack = null;
+function syncTelegram(tracks) {
+    const current = playlist.current;
+    if (!playlist.syncTelegram(tracks)) return;
+    if (playlist.current !== current) {
+        if (!engine.radio) return load(false);
+        if (current?.remote) engine.unload();
+    }
+    renderQueue();
+}
+
+async function load(autoplay) {
+    pendingTrack?.abort();
+    pendingTrack = null;
     const item = playlist.current;
     if (!item) return stop();
     if (recording) finishVideo();
     if (engine.radio) radioOff();
+    // Only keep the selected Telegram track in memory.
+    for (const other of playlist.items) if (other !== item && other.remote) other.file = null;
+    if (item.remote && !item.file) {
+        const request = pendingTrack = new AbortController();
+        engine.unload();
+        renderQueue();
+        renderTransport();
+        updateMeta();
+        try {
+            const file = await telegramFile(item, request.signal);
+            if (request.signal.aborted || playlist.current !== item) return;
+            item.file = file;
+        } catch {
+            if (!request.signal.aborted) fail(t().tgInvalid);
+            return;
+        } finally {
+            if (pendingTrack === request) {
+                pendingTrack = null;
+                renderQueue();
+                renderTransport();
+            }
+        }
+    }
     engine.load(item.file);
     if (autoplay) play();
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: item.name, artist: 'ditherfm' });
@@ -151,6 +187,10 @@ function load(autoplay) {
 }
 
 function play() {
+    if (!engine.radio && !playlist.current?.file) {
+        if (!pendingTrack && playlist.current) load(true);
+        return;
+    }
     engine.play().then(() => {
         // The radio has no player events of its own.
         if (engine.radio) recording?.resume(), renderTransport();
@@ -167,9 +207,8 @@ function pause() {
 const togglePlay = () => (engine.playing ? pause() : play());
 
 function stop() {
-    engine.pause();
-    engine.audio.removeAttribute('src');
-    engine.audio.load();
+    engine.unload();
+    if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
     renderQueue();
     renderTransport();
     updateMeta();
@@ -184,13 +223,13 @@ function step(dir) {
 
 function renderTransport() {
     const radio = !!engine.radio, has = !!playlist.current || radio;
-    els.play.disabled = !has;
+    els.play.disabled = !has || !!pendingTrack;
     els.seek.disabled = els.prev.disabled = els.next.disabled = !has || radio;
-    els.wav.disabled = els.mp3.disabled = !playlist.current || radio || !!exporting;
+    els.wav.disabled = els.mp3.disabled = !playlist.current?.file || radio || !!exporting;
     els.radio.setAttribute('aria-pressed', String(radio));
     els.rate.disabled = radio;
     els.rate.title = radio ? t().radioSpeed : '';
-    els.video.disabled = !has || !videoType || !pipeline;
+    els.video.disabled = (!radio && !playlist.current?.file) || !videoType || !pipeline;
     els.play.firstElementChild.textContent = engine.playing ? t().pause : t().play;
     els.play.firstElementChild.dataset.i18n = engine.playing ? 'pause' : 'play';
     els.empty.hidden = has;
@@ -248,7 +287,7 @@ function renderQueue() {
         n.textContent = String(i + 1).padStart(2, '0');
         const name = document.createElement('span');
         name.className = 'name';
-        name.textContent = item.name;
+        name.textContent = item.name + (pendingTrack && item === playlist.current ? ' …' : '');
         pick.append(n, name);
         pick.addEventListener('click', () => {
             playlist.select(i);
@@ -259,9 +298,17 @@ function renderQueue() {
         drop.className = 'drop';
         drop.textContent = '×';
         drop.setAttribute('aria-label', `${t().remove}: ${item.name}`);
-        drop.addEventListener('click', () => {
-            const wasCurrent = i === playlist.index, wasPlaying = engine.playing;
-            playlist.remove(i);
+        drop.addEventListener('click', async () => {
+            if (item.remote) {
+                drop.disabled = true;
+                try { await removeTelegram(item.remote); }
+                catch { drop.disabled = false; return fail(t().tgRemoveError); }
+            }
+            const index = playlist.items.indexOf(item);
+            if (index < 0) return;
+            const wasCurrent = index === playlist.index, wasPlaying = engine.playing;
+            playlist.remove(index);
+            if (wasCurrent && engine.radio && item.remote) engine.unload();
             if (wasCurrent && !engine.radio) load(wasPlaying);
             else renderQueue();
         });
@@ -418,7 +465,7 @@ function showAudioProgress(p) {
 
 async function exportAudio(format) {
     const item = playlist.current;
-    if (!item || engine.radio || exporting) return;
+    if (!item?.file || engine.radio || exporting) return;
     exporting = format;
     const settings = { ...engine.settings };
     renderTransport();
@@ -578,6 +625,8 @@ async function finishVideo() {
 
 // ─── Radio ──────────────────────────────────────────────────────────────────────────
 function radioOn() {
+    pendingTrack?.abort();
+    pendingTrack = null;
     if (recording) finishVideo();
     const radio = engine.radioOn();
     radio.onSong = () => {
@@ -836,7 +885,7 @@ document.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('clic
 buildPalettes();
 buildVideoOptions();
 setLang(state.lang);
-startTelegram((file) => addFiles([file], false), t).catch(() => fail(t().tgError));
+startTelegram(syncTelegram, t).catch(() => fail(t().tgError));
 renderLook();
 director.set(presetFromId(state.preset) || PRESETS[Math.floor(Math.random() * PRESETS.length)], { instant: true });
 if (pipeline) {

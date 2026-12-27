@@ -6,7 +6,11 @@
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
-    "telegram:link": "node --env-file=.env.local tools/telegram-link.js",
+    "telegram:webhook": "node --env-file=.env.local tools/telegram-webhook.js",
     "test": "node tests/run.js && node --test tests/telegram.test.js"
+  },
+  "dependencies": {
+    "@vercel/blob": "3.0.1",
+    "@vercel/functions": "4.0.8"
   }
 }

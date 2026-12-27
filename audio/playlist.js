@@ -34,6 +34,27 @@ export class Playlist {
         return this.current;
     }
 
+    // Keep local files and the current selection while synchronising Telegram.
+    syncTelegram(tracks) {
+        const keys = new Set(tracks.map((t) => t.key));
+        const have = new Set(this.items.map((item) => item.remote));
+        let changed = false;
+        for (let i = this.items.length - 1; i >= 0; i--) {
+            const key = this.items[i].remote;
+            if (key && !keys.has(key)) {
+                this.remove(i);
+                changed = true;
+            }
+        }
+        for (const { key, name } of tracks) {
+            if (have.has(key)) continue;
+            this.items.push({ id: nextId++, name: trackName(name), remote: key, filename: name, file: null });
+            changed = true;
+        }
+        if (this.index < 0 && this.items.length) this.index = 0;
+        return changed;
+    }
+
     // step: +1 next, −1 previous. Wraps around when repeat is on; otherwise stops at the ends.
     step(step) {
         if (!this.items.length) return null;

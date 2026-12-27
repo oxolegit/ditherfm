@@ -26,16 +26,20 @@ Hotkeys: Space — pause, ← → — seek, ↑ ↓ — track, − + — volume,
 
 Requires a browser with WebGL2. Local files stay in the browser. The optional Telegram inbox streams files you send to your bot through a Vercel Function.
 
-## Personal Telegram inbox
+## Personal Telegram playlists
 
-Create a dedicated bot with [BotFather](https://t.me/BotFather). Before deploying, set two sensitive Production variables in Vercel. Use `TELEGRAM_BOT_TOKEN` for the bot token and `TELEGRAM_OWNER_ID` for your numeric Telegram user ID. Only the configured account can approve a browser or deliver tracks. Keep the token and pairing commands private.
+Each Telegram account has a separate saved playlist. Each browser signs in with a one-time code delivered to the owner's private bot chat.
 
 1. Click **Connect Telegram** below the player on the site.
-2. Click **Open bot**, press **Start** in Telegram and return to the tab. If Telegram opens an existing chat without a Start button, copy the command from the player and send it to the bot within ten minutes. Only use commands generated in your own browser.
-3. Wait for **Telegram connected**. The server checks for the exact random challenge in your private chat and uses an HttpOnly cookie for 90 days. **Disconnect** clears the cookie on this browser.
-4. Send audio, voice messages or audio documents up to 20 MB to the bot. Keep the paired tab visible. Incoming tracks join the playlist without interrupting playback. Press Play to start the first one.
+2. Click **Open bot** and press **Start** or send `/start` in the private chat.
+3. Enter the code on the site within ten minutes. Keep it private. The browser stays signed in for 90 days via an HttpOnly cookie.
+4. Send audio, voice messages or audio documents up to 20 MB to the bot. New tracks appear automatically. Press Play to start the first one.
 
-The browser polls about every five seconds. The [Telegram Bot API](https://core.telegram.org/bots/api#getupdates) keeps pending updates for up to 24 hours. Updates are consumed by the first paired browser to handle them. This is a delivery queue, not a permanent library. Reloading clears tracks already delivered to the in-memory playlist. Rotate the bot token and redeploy to revoke all existing sessions.
+The [Telegram webhook](https://core.telegram.org/bots/api#setwebhook) receives messages even while the player is closed. Vercel Blob stores private playlist metadata including titles and Telegram file identifiers. The player checks for changes every seven seconds while visible and fetches the selected recording from Telegram. Removing a Telegram track updates the saved playlist on all devices. Disconnecting clears the current browser's Telegram entries but keeps the saved playlist. Local files stay in the current tab.
+
+### Deploying the bot
+
+Use Node.js 22+ and `npm ci`. Create a dedicated bot with [BotFather](https://t.me/BotFather), add `TELEGRAM_BOT_TOKEN` as a sensitive Production variable and connect a private Vercel Blob store with `BLOB_READ_WRITE_TOKEN`. Set the same bot token in your ignored local `.env.local` for webhook registration. Check the trusted domain in `tools/telegram-webhook.js` before deploying a fork. After deploying the API, run `npm run telegram:webhook` once. Repeat registration after rotating the token. Never expose the token or webhook secret.
 
 ## Running
 
