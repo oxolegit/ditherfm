@@ -2,7 +2,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Engine } from '../audio/engine.js';
 import { Playlist } from '../audio/playlist.js';
-import { bindMediaKeys, checkpoint, restoreSelection, updatePosition } from '../audio/session.js';
+import { bindMediaKeys, chapterAt, chapterStep, checkpoint, restoreSelection, updatePosition } from '../audio/session.js';
+import { encodeMP3, startMP3 } from '../audio/mp3.js';
+
+test('playlist chapters follow source time, skip, wrap and stop at the right boundaries', () => {
+    const chapters = [
+        { item: { remote: 'first' }, start: 0, duration: 30 },
+        { item: { remote: 'second' }, start: 24, duration: 45 },
+    ];
+    assert.equal(chapterAt(chapters, 23.99, 1.25).index, 0);
+    assert.equal(chapterAt(chapters, 24, 1.25).index, 1);
+    const current = chapterAt(chapters, 28, 1.25);
+    assert.deepEqual(checkpoint(current.item, current), { key: 'second', position: 5 });
+    assert.equal(chapterStep(chapters, 28, -1, false), 24);
+    assert.equal(chapterStep(chapters, 25, -1, false), 0);
+    assert.equal(chapterStep(chapters, 28, 1, true), 0);
+    assert.equal(chapterStep(chapters, 28, 1, false), null);
+    assert.equal(chapterStep(chapters, 0, -1, true), 24);
+});
+
+test('encoding across two song boundaries is identical to one uninterrupted encode', async () => {
+    const pcm = Float32Array.from({ length: 44100 }, (_, i) => 0.1 * Math.sin(i / 10));
+    const append = await startMP3(2, 44100, 320);
+    const parts = [0, 10000, 32000].map((start, i) => {
+        const samples = pcm.subarray(start, [10000, 32000, pcm.length][i]);
+        return append([samples, samples], i === 2, () => {});
+    });
+    const reference = await encodeMP3([pcm, pcm], 44100);
+    assert.ok(Buffer.from(await new Blob(parts).arrayBuffer()).equals(Buffer.from(await reference.arrayBuffer())));
+});
 
 test('resume the same Telegram upload after reordering, never a different account or a local file', () => {
     const list = new Playlist();

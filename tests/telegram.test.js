@@ -47,6 +47,42 @@ function fixture(uploads) {
 
 const song = (title) => ({ audio: { file_id: 'private_' + title, title, mime_type: 'audio/mpeg' } });
 
+test('bot buttons explain sign-in and page through only the private chat owner’s tracks', async (t) => {
+    const { call, send, login } = fixture();
+    const from = { id: 123, language_code: 'ru' };
+    const start = await (await send(123, 1, { from, text: '/start link' })).json();
+    const keys = start.reply_markup.inline_keyboard.flat();
+    const code = start.text.match(/<code>(.+)<\/code>/)[1];
+    assert.equal(keys.find(k => k.copy_text).copy_text.text, code);
+    assert.equal(keys.find(k => k.url).url, 'https://dither.mslv.space');
+    assert.ok(!keys.some(k => k.url?.includes(code)));
+    await login(123);
+    await login(456);
+    await send(456, 2, song('Private'));
+    for (let i = 1; i <= 11; i++) await send(123, i + 1, song('Song &' + i));
+    const queries = [];
+    t.mock.method(globalThis, 'fetch', async (url, opts) => {
+        if (url.endsWith('/answerCallbackQuery')) queries.push(JSON.parse(opts.body).callback_query_id);
+        return Response.json({ ok: true, result: true });
+    });
+    const press = (data, id = 123) => call('', { 'X-Telegram-Bot-Api-Secret-Token': hookSecret(token) },
+        JSON.stringify({ callback_query: { id: data, data, from,
+            message: { from: { is_bot: true }, message_id: 45, chat: { id, type: 'private' } } } }));
+    assert.equal((await press('playlist', 456)).status, 204);
+    const first = await (await press('playlist')).json();
+    assert.equal(first.chat_id, 123);
+    assert.match(first.text, /Song &amp;10/);
+    assert.doesNotMatch(first.text, /Private|Song &amp;11/);
+    const next = first.reply_markup.inline_keyboard[0][0].callback_data;
+    const second = await (await press(next)).json();
+    assert.equal(second.method, 'editMessageText');
+    assert.equal(second.message_id, 45);
+    assert.match(second.text, /Song &amp;11/);
+    assert.match((await (await press('background')).json()).text, /Весь плейлист в фоне/);
+    assert.match((await (await press('help')).json()).text, /Nightcore/);
+    assert.deepEqual(queries, ['playlist', 'page:1', 'background', 'help']);
+});
+
 test('a private MP3 can only be sent once and only to the authenticated bot chat', async (t) => {
     let removed = 0, delivered = 0;
     const uploads = {

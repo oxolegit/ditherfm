@@ -36,3 +36,19 @@ export function restoreSelection(playlist, saved) {
     playlist.select(index);
     return saved.position;
 }
+
+// Chapter boundaries use rendered seconds. The editor uses source seconds.
+export function chapterAt(chapters, time, rate) {
+    let index = 0;
+    while (index + 1 < chapters.length && time >= chapters[index + 1].start) index++;
+    const { item, start, duration } = chapters[index];
+    return { index, item, duration, currentTime: Math.max(0, Math.min(duration, (time - start) * rate)) };
+}
+
+export function chapterStep(chapters, time, direction, loop) {
+    const { index, currentTime } = chapterAt(chapters, time, 1);
+    if (direction < 0 && currentTime > 3) return chapters[index].start;
+    const next = index + direction;
+    if (loop) return chapters[(next + chapters.length) % chapters.length].start;
+    return chapters[next]?.start ?? (direction < 0 ? 0 : null);
+}

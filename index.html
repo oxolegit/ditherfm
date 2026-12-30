@@ -175,16 +175,29 @@
                     <button type="button" class="ghost small toggle" id="repeat" aria-pressed="true" data-i18n="repeat">Повтор</button>
                 </div>
                 <ol class="tracks" id="tracks"></ol>
+                <button class="ghost" id="playAll" type="button" data-i18n="playAll" hidden>Весь плейлист в фоне</button>
             </div>
 
             <p class="hint muted" data-i18n="shortcuts">Пробел — пауза · ← → — перемотка · ↑ ↓ — трек · − + — громкость · M — без звука · Q — радио · N — пресет · R — случайный · L — замок · F — экран</p>
         </section>
     </main>
 
+    <dialog id="preparing" aria-labelledby="prepareTitle">
+        <strong id="prepareTitle" data-i18n="playAll">Весь плейлист в фоне</strong>
+        <p id="prepareName" role="status"></p>
+        <progress id="prepareProgress" max="1" value="0" aria-labelledby="prepareTitle"></progress>
+        <p class="note" id="prepareNote" data-i18n="prepareNote">Оставьте вкладку открытой до конца подготовки.</p>
+        <button type="button" class="ghost" id="abortAll" data-i18n="cancelLoad">Отменить</button>
+    </dialog>
     <dialog id="player" aria-labelledby="playerTitle">
         <strong id="playerTitle"></strong>
         <p data-i18n="playerHint">Нажмите ▶ и сверните браузер. Играет один трек с выбранными эффектами.</p>
         <audio id="nativeAudio" controls preload="auto"></audio>
+        <div class="row" id="chapters" hidden>
+            <button type="button" class="ghost" id="chapterPrev" data-i18n="prev">Назад</button>
+            <button type="button" class="ghost toggle" id="chapterRepeat" data-i18n="repeat">Повтор</button>
+            <button type="button" class="ghost" id="chapterNext" data-i18n="next">Вперёд</button>
+        </div>
         <p class="note" role="status" id="mixStatus"></p>
         <div class="row">
             <button type="button" id="sendMix" class="primary" data-i18n="sendMix">Отправить в Telegram</button>

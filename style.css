@@ -567,7 +567,7 @@ button:disabled {
     padding: 0 var(--gutter) var(--gutter);
 }
 
-#player {
+#player, #preparing {
     margin: auto;
     background: var(--bg);
     color: var(--fg);
@@ -577,8 +577,10 @@ button:disabled {
     overflow-wrap: anywhere;
 }
 
-#player::backdrop { background: rgb(0 0 0 / 55%); }
-#player[open] { display: grid; gap: 1rem; }
+#player::backdrop, #preparing::backdrop { background: rgb(0 0 0 / 55%); }
+#player[open], #preparing[open] { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+#prepareProgress { width: 100%; accent-color: var(--fg); }
+#abortAll { min-height: 44px; }
 #player audio { width: 100%; min-width: 0; }
 #player button { min-height: 44px; flex: auto; }
 

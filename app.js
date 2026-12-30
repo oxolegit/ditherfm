@@ -3,10 +3,10 @@
 import { Engine, MODES, LIMITS, modeOf, semitones, clampSetting } from './audio/engine.js';
 import { createFeatures } from './audio/features.js';
 import { Playlist } from './audio/playlist.js';
-import { bindMediaKeys, checkpoint, restoreSelection, updatePosition } from './audio/session.js';
+import { bindMediaKeys, chapterAt, chapterStep, checkpoint, restoreSelection, updatePosition } from './audio/session.js';
 import { youtubeId } from './audio/youtube.js';
 import { startTelegram, telegramFile, removeTelegram, library, sendTelegramMix } from './audio/telegram.js';
-import { renderTrack } from './audio/wav.js';
+import { renderPlaylist, renderTrack } from './audio/wav.js';
 import { Pipeline } from './viz/pipeline.js';
 import { VideoRecorder, videoTypes, VIDEO_SIZES, VIDEO_FPS, defaultVideo, parseSize, videoBitrate } from './viz/record.js';
 import { renderVideo as renderOffline, offlineVideo, supportedCodecs, CODECS } from './viz/offline.js';
@@ -145,9 +145,10 @@ const positionKey = 'ditherfm:position';
 let pendingTrack = null, resumePosition = 0, lastSaved = 0;
 function rememberPosition() {
     if (engine.radio || pendingTrack || engine.file !== playlist.current?.file) return;
-    const mark = checkpoint(playlist.current, mix && nativeAudio.readyState ? {
+    const chapter = activeChapter();
+    const mark = checkpoint(chapter?.item || playlist.current, chapter || (mix && nativeAudio.readyState ? {
         currentTime: nativeAudio.currentTime * mix.rate, duration: engine.audio.duration, ended: nativeAudio.ended,
-    } : engine.audio);
+    } : engine.audio));
     if (mark) {
         try { sessionStorage.setItem(positionKey, JSON.stringify(mark)); } catch {}
         lastSaved = Date.now();
@@ -155,9 +156,12 @@ function rememberPosition() {
 }
 
 function syncTelegram(tracks) {
-    if (mix && mix.owner !== library) closePlayer();
+    if (mix && mix.owner !== library) closePlayer(false);
+    if (preparation && preparation.owner !== library) cancelPreparation();
     const current = playlist.current;
     if (!playlist.syncTelegram(tracks)) return;
+    if (mix?.chapters?.some(c => !playlist.items.includes(c.item))) closePlayer(false);
+    if (preparation?.items.some(item => !playlist.items.includes(item))) cancelPreparation();
     let position = 0;
     if (!current && tracks.length && !engine.radio) {
         try { position = restoreSelection(playlist, JSON.parse(sessionStorage.getItem(positionKey))); } catch {}
@@ -173,7 +177,8 @@ function syncTelegram(tracks) {
 }
 
 async function load(autoplay, position = 0) {
-    if (mix) closePlayer();
+    if (mix) closePlayer(false);
+    if (preparation) cancelPreparation();
     seeking = false;
     resumePosition = position;
     pendingTrack?.abort();
@@ -222,6 +227,7 @@ async function load(autoplay, position = 0) {
 }
 
 function play() {
+    if (preparation || mix) return;
     if (!engine.radio && !playlist.current?.file) {
         if (!pendingTrack && playlist.current) load(true);
         return;
@@ -270,6 +276,7 @@ function renderTransport() {
     els.wav.disabled = els.mp3.disabled = !playlist.current?.file || radio || !!exporting;
     els.background.hidden = !playlist.current?.file || radio || !player.showModal;
     els.background.disabled = !!exporting || !!recording;
+    $('playAll').disabled = !!exporting || !!recording || radio || !playlist.current?.file;
     els.radio.setAttribute('aria-pressed', String(radio));
     els.rate.disabled = radio;
     els.rate.title = radio ? t().radioSpeed : '';
@@ -325,6 +332,7 @@ function renderTime() {
 }
 
 function renderQueue() {
+    $('playAll').hidden = playlist.items.length < 2 || !player.showModal;
     els.queue.hidden = !playlist.items.length;
     els.tracks.replaceChildren(...playlist.items.map((item, i) => {
         const li = document.createElement('li');
@@ -418,11 +426,17 @@ for (const event of ['pointercancel', 'blur']) els.seek.addEventListener(event, 
     seeking = false;
     renderTime();
 });
-els.repeat.addEventListener('click', () => {
+function toggleRepeat() {
     playlist.repeat = state.repeat = !playlist.repeat;
+    if (mix?.chapters) {
+        nativeAudio.loop = playlist.repeat;
+        $('chapterRepeat').setAttribute('aria-pressed', String(playlist.repeat));
+    }
     renderQueue();
     save();
-});
+}
+els.repeat.addEventListener('click', toggleRepeat);
+$('chapterRepeat').addEventListener('click', toggleRepeat);
 
 for (const input of [els.files, els.moreFiles]) {
     input.addEventListener('change', () => {
@@ -520,42 +534,84 @@ bindMediaKeys(navigator.mediaSession, mediaKeys);
 // A standalone element plays the finished mix even if Web Audio is suspended.
 // Return the media keys to the browser while its native controls are active.
 const player = $('player'), nativeAudio = $('nativeAudio');
-let mix = null;
-function openPlayer(item, file, rate) {
+const preparing = $('preparing');
+let mix = null, preparation = null;
+
+function activeChapter() {
+    if (!mix?.chapters || !nativeAudio.readyState) return null;
+    return chapterAt(mix.chapters, nativeAudio.currentTime, mix.rate);
+}
+
+function showChapter() {
+    const current = activeChapter();
+    if (!current || mix.index === current.index) return;
+    mix.index = current.index;
+    $('playerTitle').textContent = `${current.index + 1} / ${mix.chapters.length} · ${current.item.name}`;
+    mediaTitle(current.item.name);
+    rememberPosition();
+}
+
+function skipChapter(direction) {
+    if (!mix?.chapters) return;
+    const time = chapterStep(mix.chapters, nativeAudio.currentTime, direction, nativeAudio.loop);
+    if (time !== null) nativeAudio.currentTime = time;
+    showChapter();
+}
+$('chapterPrev').onclick = () => skipChapter(-1);
+$('chapterNext').onclick = () => skipChapter(1);
+
+function openPlayer(item, file, rate, chapters = null) {
     player.showModal();
     pause();
-    mix = { item, file, rate, owner: library, url: URL.createObjectURL(file) };
+    mix = { item, file, rate, chapters, owner: library, url: URL.createObjectURL(file) };
     $('playerTitle').textContent = file.name;
-    $('sendMix').hidden = !library;
+    player.querySelector('[data-i18n="playerHint"]').textContent = chapters ? t().queueHint : t().playerHint;
+    $('chapters').hidden = !chapters;
+    nativeAudio.loop = !!chapters && playlist.repeat;
+    $('chapterRepeat').setAttribute('aria-pressed', String(nativeAudio.loop));
+    const tooLarge = file.size > 49000000;
+    $('sendMix').hidden = !library || tooLarge;
     $('sendMix').disabled = false;
-    $('mixStatus').textContent = library ? t().sendHint : t().sendConnect;
+    $('mixStatus').textContent = tooLarge ? t().sendLarge : library ? t().sendHint : t().sendConnect;
     bindMediaKeys(navigator.mediaSession, Object.fromEntries(Object.keys(mediaKeys).map(key => [key, null])));
+    if (chapters) bindMediaKeys(navigator.mediaSession, {
+        previoustrack: () => skipChapter(-1), nexttrack: () => skipChapter(1),
+    });
     try { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'none'; } catch {}
     updatePosition(navigator.mediaSession, null);
     nativeAudio.src = mix.url;
     nativeAudio.muted = engine.muted;
     try { nativeAudio.volume = engine.volume ** 2; } catch {}
-    mix.position = audio.ended ? 0 : audio.currentTime / rate;
+    const offset = chapters?.find(c => c.item === item)?.start || 0;
+    mix.position = offset + (audio.ended ? 0 : audio.currentTime / rate);
     cancelAnimationFrame(animation);
 }
 
-function closePlayer() {
+function closePlayer(restore = true) {
     if (!mix) return;
     mix.transfer?.abort();
     nativeAudio.pause();
-    if (playlist.current === mix.item && nativeAudio.readyState) {
-        engine.seek(nativeAudio.ended ? 0 : nativeAudio.currentTime * mix.rate);
-    }
+    const current = activeChapter();
+    const target = current?.item || mix.item;
+    const position = nativeAudio.ended ? 0 : current?.currentTime ?? nativeAudio.currentTime * mix.rate;
+    const resume = restore && nativeAudio.readyState && playlist.items.includes(target);
     URL.revokeObjectURL(mix.url);
     mix = null;
     nativeAudio.removeAttribute('src');
     nativeAudio.load();
     player.close();
     bindMediaKeys(navigator.mediaSession, mediaKeys);
+    if (resume && playlist.current !== target) {
+        playlist.select(playlist.items.indexOf(target));
+        load(false, position);
+    } else {
+        if (resume) engine.seek(position);
+        mediaTitle(playlist.current?.name);
+    }
     restoreView();
 }
 
-$('back').onclick = closePlayer;
+$('back').onclick = () => closePlayer();
 player.addEventListener('cancel', (event) => { event.preventDefault(); closePlayer(); });
 $('saveMix').onclick = () => download(mix.file, mix.file.name);
 $('sendMix').onclick = async () => {
@@ -577,8 +633,10 @@ $('sendMix').onclick = async () => {
 };
 nativeAudio.addEventListener('loadedmetadata', () => {
     if (mix && mix.position > 0) nativeAudio.currentTime = mix.position;
+    showChapter();
 });
 nativeAudio.addEventListener('timeupdate', () => {
+    showChapter();
     if (mix && Date.now() - lastSaved > 5000) rememberPosition();
 });
 nativeAudio.addEventListener('pause', () => { if (mix) rememberPosition(); });
@@ -636,6 +694,46 @@ async function exportAudio(format) {
 els.wav.addEventListener('click', () => exportAudio('wav'));
 els.mp3.addEventListener('click', () => exportAudio('mp3'));
 els.background.addEventListener('click', () => exportAudio('background'));
+
+function cancelPreparation() {
+    preparation?.abort();
+    preparation = null;
+    preparing.close();
+    restoreView();
+}
+$('abortAll').onclick = cancelPreparation;
+preparing.addEventListener('cancel', (event) => { event.preventDefault(); cancelPreparation(); });
+$('playAll').onclick = async () => {
+    if (preparation || exporting || recording || engine.radio || !playlist.current?.file) return;
+    const items = playlist.items.slice(), item = playlist.current;
+    const settings = { ...engine.settings };
+    const controller = new AbortController();
+    const job = preparation = { items, owner: library, abort: () => controller.abort() };
+    pause();
+    cancelAnimationFrame(animation);
+    preparing.showModal();
+    $('prepareNote').textContent = t().prepareNote;
+    $('abortAll').textContent = t().cancelLoad;
+    const progress = (index, fraction) => {
+        if (job !== preparation) return;
+        $('prepareName').textContent = `${index + 1} / ${items.length} · ${items[index].name}`;
+        $('prepareProgress').value = (index + fraction) / items.length;
+    };
+    try {
+        const { blob, chapters } = await renderPlaylist(items, settings,
+            (entry, signal) => entry.file || telegramFile(entry, signal), progress, controller.signal);
+        if (job !== preparation) return;
+        const name = exportName({ name: 'ditherfm playlist' }, settings, 'mp3');
+        preparing.close();
+        openPlayer(item, new File([blob], name, { type: 'audio/mpeg' }), settings.rate, chapters);
+        preparation = null;
+    } catch {
+        if (job !== preparation) return;
+        if (!preparing.open) preparing.showModal();
+        $('prepareNote').textContent = t().prepareError;
+        $('abortAll').textContent = t().back;
+    }
+};
 
 // ─── Video export ───────────────────────────────────────────────────────────────────
 const types = videoTypes(), videoType = types[0] || null;
@@ -958,7 +1056,7 @@ const mag = new Float32Array(FFT / 2);
 
 let last = performance.now(), clock = 0, animation = 0;
 function frame(now) {
-    if (document.hidden || !pipeline || mix) return;
+    if (document.hidden || !pipeline || mix || preparation) return;
     if (mobile.matches && !recording && now - last < 32) {
         animation = requestAnimationFrame(frame);
         return;
@@ -988,7 +1086,8 @@ function suspendView() {
 }
 
 function restoreView() {
-    if (document.hidden || mix) return;
+    if (document.hidden || preparation) return;
+    if (mix) return showChapter();
     seeking = false;
     engine.restore();
     renderTransport();
@@ -1032,7 +1131,7 @@ els.frame.addEventListener('mousemove', () => {
 
 // ─── Keyboard ───────────────────────────────────────────────────────────────────────
 document.addEventListener('keydown', (e) => {
-    if (mix) return;
+    if (mix || preparation) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.closest?.('input, select, textarea')) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;

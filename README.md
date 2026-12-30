@@ -30,6 +30,8 @@ Requires a browser with WebGL2 for visuals. Audio processing runs on the device.
 
 Play a track and use the system media controls where available. To play a single mix independently of Web Audio, select **Play in background**, wait for the local MP3 render, then press Play in the native player. Keep the tab open. Background playback depends on the browser and OS. Returning to the playlist pauses the mix and restores the corresponding position in the original track. Telegram track selection and position are saved per tab.
 
+For two or more tracks, choose **Play playlist in background** below the queue. Leave the tab open during preparation. The browser processes the current queue one song at a time with the selected effects, fetching any remaining Telegram tracks. It produces one continuous 192 kbps MP3 (about 86 MB per hour) so transitions need no JavaScript. Playback starts at the selected track. Previous and Next jump between songs, and Repeat loops the entire mix. Prepare it again to include new songs or changes to effects.
+
 **Send to Telegram** uploads that rendered MP3 (up to 49 MB) to a temporary private Vercel Blob and sends it to your linked bot chat. The server deletes the copy after the delivery attempt. Unfinished uploads expire after one day. The private playlist stores the chat ID supplied by Telegram. For older accounts, send the bot `/player` once or send a new track to enable delivery. The browser cannot choose another recipient.
 
 ## Personal Telegram playlists
@@ -44,6 +46,8 @@ Each Telegram account has a separate saved playlist. Each browser signs in with 
 The [Telegram webhook](https://core.telegram.org/bots/api#setwebhook) receives messages even while the player is closed. Vercel Blob stores private playlist metadata including titles and Telegram file identifiers. The player checks for changes every seven seconds while visible and fetches the selected recording from Telegram. Removing a Telegram track updates the saved playlist on all devices. Disconnecting clears the current browser's Telegram entries but keeps the saved playlist. Local files stay in the current tab.
 
 ### Deploying the bot
+
+The private chat menu provides sign-in, a paginated playlist, upload and background playback instructions, and MP3 delivery setup. Run the registration command below after deploying these changes to enable callback queries and configure the Russian and English commands.
 
 Use Node.js 22+ and `npm ci`. Create a dedicated bot with [BotFather](https://t.me/BotFather), add `TELEGRAM_BOT_TOKEN` as a sensitive Production variable and connect a private Vercel Blob store with `BLOB_READ_WRITE_TOKEN`. Set the same bot token in your ignored local `.env.local` for webhook registration. Check the trusted domain in `tools/telegram-webhook.js` before deploying a fork. After deploying the API, run `npm run telegram:webhook` once. Repeat registration after rotating the token. Never expose the token or webhook secret.
 

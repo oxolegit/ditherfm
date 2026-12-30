@@ -41,26 +41,64 @@ export async function renderTrack(file, settings, onProgress = () => {}, format 
 async function renderMP3(channels, sampleRate, onProgress) {
     const worker = new Worker(new URL('./mp3-worker.js', import.meta.url), { type: 'module' });
     try {
-        return await new Promise((resolve, reject) => {
-            worker.onerror = worker.onmessageerror = reject;
-            worker.onmessage = ({ data }) => {
-                if (data.error) reject(new Error(data.error));
-                else if (data.blob) resolve(data.blob);
-                else onProgress(data.progress);
-            };
-            worker.postMessage({ channels, sampleRate }, channels.map((ch) => ch.buffer));
-        });
+        return await encodePart(worker, channels, sampleRate, onProgress);
     } finally {
         worker.terminate();
     }
 }
 
+function encodePart(worker, channels, sampleRate, onProgress, last, signal) {
+    return new Promise((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        signal?.addEventListener('abort', abort, { once: true });
+        worker.onerror = worker.onmessageerror = reject;
+        worker.onmessage = ({ data }) => {
+            if (data.error) reject(new Error(data.error));
+            else if (data.blob) {
+                signal?.removeEventListener('abort', abort);
+                resolve(data.blob);
+            } else onProgress(data.progress);
+        };
+        worker.postMessage({ channels, sampleRate, last }, channels.map((ch) => ch.buffer));
+    });
+}
+
+// Render one song at a time, keeping only compressed parts between songs.
+// One sample rate and one continuous MPEG stream allow native playback and
+// seeking even while the OS has suspended the page's JavaScript.
+export async function renderPlaylist(items, settings, fileFor, onProgress, signal) {
+    const parts = [], chapters = [], sampleRate = 44100;
+    let frames = 0, worker;
+    try {
+        for (const [index, item] of items.entries()) {
+            signal.throwIfAborted();
+            onProgress(index, 0);
+            const last = index === items.length - 1;
+            const file = await fileFor(item, signal);
+            signal.throwIfAborted();
+            const out = await renderAudio(file, settings, p => onProgress(index, p / 2), sampleRate, last, signal);
+            signal.throwIfAborted();
+            const tail = last && settings.reverb > 0 ? REVERB_TAIL : 0;
+            chapters.push({ item, start: frames / sampleRate, duration: (out.duration - tail) * settings.rate });
+            frames += out.length;
+            const channels = [out.getChannelData(0), out.getChannelData(1)];
+            worker ??= new Worker(new URL('./mp3-worker.js', import.meta.url), { type: 'module' });
+            parts.push(await encodePart(worker, channels, sampleRate, p => onProgress(index, (1 + p) / 2), last, signal));
+        }
+        return { blob: new Blob(parts, { type: 'audio/mpeg' }), chapters };
+    } finally {
+        worker?.terminate();
+    }
+}
+
 // file → AudioBuffer with the sound settings applied, at the track's own rate or a given one.
-export async function renderAudio(file, settings, onProgress = () => {}, sampleRate) {
+export async function renderAudio(file, settings, onProgress = () => {}, sampleRate, tail = true, signal) {
     const data = await file.arrayBuffer();
     const decoded = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(data);
+    signal?.throwIfAborted();
     const rate = sampleRate || decoded.sampleRate;
-    const length = renderedLength(Math.round((decoded.length * rate) / decoded.sampleRate), rate, settings);
+    const length = renderedLength(Math.round((decoded.length * rate) / decoded.sampleRate), rate,
+        tail ? settings : { ...settings, reverb: 0 });
     const ctx = new OfflineAudioContext(2, length, rate);
 
     const source = ctx.createBufferSource();
