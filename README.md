@@ -34,12 +34,18 @@ For two or more tracks, choose **Play playlist in background** below the queue. 
 
 **Send to Telegram** uploads that rendered MP3 (up to 49 MB) to a temporary private Vercel Blob and sends it to your linked bot chat. The server deletes the copy after the delivery attempt. Unfinished uploads expire after one day. The private playlist stores the chat ID supplied by Telegram. For older accounts, send the bot `/player` once or send a new track to enable delivery. The browser cannot choose another recipient.
 
+## Processing directly in Telegram
+
+Open [@ditherfmbot](https://t.me/ditherfmbot) and send an audio file or voice message up to 20 MB in the private chat. Choose Nightcore, Hyper, Slowed + Reverb, Bass Boost, Original or Customize. The bot returns a 192 kbps MP3 to that same chat. Use **Another effect** to process the original again. No browser sign-in is required.
+
+The server runs FFmpeg on the selected upload, deletes the temporary input after processing and sends the output from memory. Chat-only Telegram file references expire after 24 hours. Linked accounts keep the original in their private website playlist. Select a track number in /playlist to process it again. The bot runs one conversion per account at a time and limits MP3 output to 49 MB. Server effects approximate the browser presets.
+
 ## Personal Telegram playlists
 
 Each Telegram account has a separate saved playlist. Each browser signs in with a one-time code delivered to the owner's private bot chat.
 
 1. Click **Connect Telegram** below the player on the site.
-2. Click **Open bot** and press **Start** or send `/start` in the private chat.
+2. Click **Open bot** and press **Start** or send `/link` in the private chat.
 3. Enter the code on the site within ten minutes. Keep it private. The browser stays signed in for 90 days via an HttpOnly cookie.
 4. Send audio, voice messages or audio documents up to 20 MB to the bot. New tracks appear automatically. Press Play to start the first one.
 
@@ -47,7 +53,7 @@ The [Telegram webhook](https://core.telegram.org/bots/api#setwebhook) receives m
 
 ### Deploying the bot
 
-The private chat menu provides sign-in, a paginated playlist, upload and background playback instructions, and MP3 delivery setup. Run the registration command below after deploying these changes to enable callback queries and configure the Russian and English commands.
+The private chat menu provides audio processing, sign-in, a paginated playlist and background playback instructions. Install the optional platform packages for FFmpeg. The Vercel Function uses a 300-second timeout for background conversion and delivery. Run the registration command below after deploying these changes to enable callback queries and configure the Russian and English commands.
 
 Use Node.js 22+ and `npm ci`. Create a dedicated bot with [BotFather](https://t.me/BotFather), add `TELEGRAM_BOT_TOKEN` as a sensitive Production variable and connect a private Vercel Blob store with `BLOB_READ_WRITE_TOKEN`. Set the same bot token in your ignored local `.env.local` for webhook registration. Check the trusted domain in `tools/telegram-webhook.js` before deploying a fork. After deploying the API, run `npm run telegram:webhook` once. Repeat registration after rotating the token. Never expose the token or webhook secret.
 

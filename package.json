@@ -10,6 +10,7 @@
     "test": "node tests/run.js && node --test tests/telegram.test.js tests/playback.test.js"
   },
   "dependencies": {
+    "@seankit/ffmpeg": "9.0.2",
     "@vercel/blob": "3.0.1",
     "@vercel/functions": "4.0.8"
   }

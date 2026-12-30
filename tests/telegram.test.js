@@ -6,9 +6,12 @@ import { createInbox } from '../lib/inbox.js';
 import { handle } from '../lib/telegram-api.js';
 import { telegramFile } from '../audio/telegram.js';
 import { Playlist } from '../audio/playlist.js';
+import { encodeWAV } from '../audio/wav.js';
+import { effectFor } from '../lib/telegram-effects.js';
 
 const token = randomBytes(32).toString('hex');
 function fixture(uploads) {
+    const tasks = [];
     const docs = new Map(), values = new Map();
     const cache = {
         get: (key) => values.get(key),
@@ -25,7 +28,7 @@ function fixture(uploads) {
     }, cache);
     const call = (action, headers = {}, body) => handle(new Request('https://example.test/api/telegram', {
         method: 'POST', headers: { 'X-Ditherfm': action, ...headers }, body,
-    }), token, inbox, uploads);
+    }), token, inbox, uploads, promise => tasks.push(promise));
     const send = (id, message_id, content) => call('', {
         'X-Telegram-Bot-Api-Secret-Token': hookSecret(token),
     }, JSON.stringify({ message: { from: { id }, chat: { id, type: 'private' }, message_id, ...content } }));
@@ -42,10 +45,79 @@ function fixture(uploads) {
         assert.match(cookie, /HttpOnly; Secure; SameSite=Strict/);
         return cookie.split(';')[0];
     };
-    return { call, send, login, issue, docs, inbox };
+    return { call, send, login, issue, docs, inbox, tasks };
 }
 
 const song = (title) => ({ audio: { file_id: 'private_' + title, title, mime_type: 'audio/mpeg' } });
+
+test('a chat-only upload becomes a real MP3 via preset and custom buttons, once per callback', async t => {
+    const { call, send, docs, tasks } = fixture();
+    const samples = Float32Array.from({ length: 44100 * 2 }, (_, i) => 0.1 * Math.sin(i / 16));
+    const bytes = Buffer.from(encodeWAV([samples], 44100));
+    const deliveries = [], edits = [];
+    t.mock.method(globalThis, 'fetch', async (url, opts) => {
+        if (url.endsWith('/getFile')) {
+            assert.equal(JSON.parse(opts.body).file_id, 'own_file');
+            return Response.json({ ok: true, result: { file_path: 'audio/input.wav', file_size: bytes.length } });
+        }
+        if (url.endsWith('/audio/input.wav')) return new Response(bytes);
+        if (url.endsWith('/sendAudio')) deliveries.push(opts.body);
+        else if (url.endsWith('/editMessageText')) edits.push(JSON.parse(opts.body));
+        else assert.ok(url.endsWith('/answerCallbackQuery'));
+        return Response.json({ ok: true, result: true });
+    });
+    const from = { id: 111, language_code: 'ru' };
+    const home = await (await send(111, 1, { text: '/start', from })).json();
+    assert.ok(!home.text.includes('<code>'));
+    assert.match(home.text, /выберите эффект/i);
+    const panel = await (await send(111, 42, { from, document: {
+        file_name: 'Тест.wav', file_id: 'own_file', file_size: bytes.length,
+    } })).json();
+    const press = (data, id, actor = from) => call('', { 'X-Telegram-Bot-Api-Secret-Token': hookSecret(token) },
+        JSON.stringify({ callback_query: { id, data, from: actor, message: {
+            message_id: 50, chat: { id: actor.id, type: 'private' },
+        } } }));
+    const buttons = panel.reply_markup.inline_keyboard.flat();
+    const night = buttons.find(btn => btn.text.includes('Nightcore')).callback_data;
+    assert.equal((await press(night, 'other', { id: 222 })).status, 200);
+    assert.equal(deliveries.length, 0);
+    const settings = buttons.find(btn => btn.text.includes('вручную')).callback_data;
+    const tune = await (await press(settings, 'tune')).json();
+    assert.equal(tune.method, 'editMessageText');
+    const faster = tune.reply_markup.inline_keyboard[0][2].callback_data;
+    const adjusted = await (await press(faster, 'up')).json();
+    assert.ok(adjusted.reply_markup.inline_keyboard[0][1].text.includes('1.30'));
+    const run = adjusted.reply_markup.inline_keyboard.flat().find(btn => btn.text.includes('MP3')).callback_data;
+    assert.equal((await press(run, 'custom')).status, 204);
+    await Promise.all(tasks);
+    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries[0].get('chat_id'), '111');
+    assert.match(deliveries[0].get('title'), /1.3/);
+    const audio = deliveries[0].get('audio');
+    assert.equal(audio.type, 'audio/mpeg');
+    assert.equal(await audio.slice(0, 3).text(), 'ID3');
+    assert.ok(Math.abs(audio.size / 24000 - (2 / 1.3 + 2.6)) < 0.1);
+    assert.equal(JSON.parse(deliveries[0].get('reply_markup')).inline_keyboard[0][0].callback_data, 'fx:42');
+    assert.match(edits.at(-1).text, /MP3 отправлен/);
+    await press(run, 'custom');
+    await press(night, 'night');
+    await Promise.all(tasks);
+    assert.equal(deliveries.length, 2);
+    assert.match(deliveries[1].get('title'), /Nightcore/);
+    for (const [key, doc] of docs) if (key.startsWith('bot/tracks/')) doc.data.expires = 0;
+    assert.match((await (await press(night, 'expired')).json()).text, /истёк/);
+    assert.ok(![...docs.keys()].some(key => key.startsWith('playlists/')));
+});
+
+test('effect settings have fixed ranges and a running job excludes another job for that chat', async () => {
+    for (const bad of ['0.0.0', '101.0.0', '200.13.0', '100.0.101', 'constructor', 'nope']) {
+        assert.equal(effectFor(bad), null);
+    }
+    const { inbox } = fixture();
+    const claims = await Promise.all(['a', 'b'].map(id => inbox.claimJob('one', id)));
+    assert.deepEqual(claims.sort(), ['busy', 'start']);
+    assert.equal(await inbox.claimJob('two', 'c'), 'start');
+});
 
 test('bot buttons explain sign-in and page through only the private chat owner’s tracks', async (t) => {
     const { call, send, login } = fixture();
@@ -73,14 +145,19 @@ test('bot buttons explain sign-in and page through only the private chat owner�
     assert.equal(first.chat_id, 123);
     assert.match(first.text, /Song &amp;10/);
     assert.doesNotMatch(first.text, /Private|Song &amp;11/);
-    const next = first.reply_markup.inline_keyboard[0][0].callback_data;
+    const buttons = first.reply_markup.inline_keyboard.flat();
+    const next = buttons.find(btn => btn.callback_data?.startsWith('page:')).callback_data;
+    const select = buttons.find(btn => btn.text === '1').callback_data;
+    const effects = await (await press(select)).json();
+    assert.match(effects.text, /Song &amp;1/);
+    assert.ok(effects.reply_markup.inline_keyboard.flat().some(btn => btn.text.includes('Nightcore')));
     const second = await (await press(next)).json();
     assert.equal(second.method, 'editMessageText');
     assert.equal(second.message_id, 45);
     assert.match(second.text, /Song &amp;11/);
     assert.match((await (await press('background')).json()).text, /Весь плейлист в фоне/);
     assert.match((await (await press('help')).json()).text, /Nightcore/);
-    assert.deepEqual(queries, ['playlist', 'page:1', 'background', 'help']);
+    assert.deepEqual(queries, ['playlist', select, 'page:1', 'background', 'help']);
 });
 
 test('a private MP3 can only be sent once and only to the authenticated bot chat', async (t) => {
@@ -193,7 +270,9 @@ test('concurrent arrivals merge and sort by Telegram message ID', async () => {
 test('unlinked users, non-audio documents and oversized media do not populate playlists', async () => {
     const { login, send, call, docs } = fixture();
     await send(123, 10, song('Ignored'));
-    assert.equal(docs.size, 0);
+    assert.equal(docs.size, 1);
+    assert.ok([...docs.keys()][0].startsWith('bot/tracks/'));
+    assert.ok([...docs.values()][0].data.expires > Date.now());
     const cookie = await login(123);
     await send(123, 11, { document: { file_id: 'x', file_name: 'secret.pdf' } });
     await send(123, 12, { audio: { file_id: 'x', file_name: 'large.wav', file_size: 21 * 1024 ** 2 } });

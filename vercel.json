@@ -1,5 +1,11 @@
 {
   "cleanUrls": true,
+  "functions": {
+    "api/telegram.js": {
+      "maxDuration": 300,
+      "includeFiles": "node_modules/@seankit/ffmpeg-linux-*/bin/ffmpeg"
+    }
+  },
   "headers": [
     {
       "source": "/(.*)\\.(js|css)",
