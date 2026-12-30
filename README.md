@@ -2,7 +2,7 @@
 
 https://dither.mslv.space
 
-A music visualizer in the spirit of MilkDrop and projectM, drawn with two-color dithering. Drop an mp3 onto the page, turn on nightcore and watch. Files are never uploaded anywhere: the audio is processed and rendered right in the browser.
+A music visualizer in the spirit of MilkDrop and projectM, drawn with two-color dithering. Drop an mp3 onto the page, turn on nightcore and watch. Processing and rendering run in the browser. Sending a finished MP3 to Telegram is optional.
 
 ![ditherfm](og.png)
 
@@ -24,7 +24,13 @@ A music visualizer in the spirit of MilkDrop and projectM, drawn with two-color 
 
 Hotkeys: Space — pause, ← → — seek, ↑ ↓ — track, − + — volume, M — mute, N — next preset, R — random, L — lock, F — fullscreen.
 
-Requires a browser with WebGL2. Local files stay in the browser. The optional Telegram inbox streams files you send to your bot through a Vercel Function.
+Requires a browser with WebGL2 for visuals. Audio processing runs on the device. The optional Telegram inbox streams files you send to your bot through a Vercel Function.
+
+## Listening on mobile
+
+Play a track and use the system media controls where available. To play a single mix independently of Web Audio, select **Play in background**, wait for the local MP3 render, then press Play in the native player. Keep the tab open. Background playback depends on the browser and OS. Returning to the playlist pauses the mix and restores the corresponding position in the original track. Telegram track selection and position are saved per tab.
+
+**Send to Telegram** uploads that rendered MP3 (up to 49 MB) to a temporary private Vercel Blob and sends it to your linked bot chat. The server deletes the copy after the delivery attempt. Unfinished uploads expire after one day. The private playlist stores the chat ID supplied by Telegram. For older accounts, send the bot `/player` once or send a new track to enable delivery. The browser cannot choose another recipient.
 
 ## Personal Telegram playlists
 

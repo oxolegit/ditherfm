@@ -8,7 +8,7 @@ import { telegramFile } from '../audio/telegram.js';
 import { Playlist } from '../audio/playlist.js';
 
 const token = randomBytes(32).toString('hex');
-function fixture() {
+function fixture(uploads) {
     const docs = new Map(), values = new Map();
     const cache = {
         get: (key) => values.get(key),
@@ -25,7 +25,7 @@ function fixture() {
     }, cache);
     const call = (action, headers = {}, body) => handle(new Request('https://example.test/api/telegram', {
         method: 'POST', headers: { 'X-Ditherfm': action, ...headers }, body,
-    }), token, inbox);
+    }), token, inbox, uploads);
     const send = (id, message_id, content) => call('', {
         'X-Telegram-Bot-Api-Secret-Token': hookSecret(token),
     }, JSON.stringify({ message: { from: { id }, chat: { id, type: 'private' }, message_id, ...content } }));
@@ -46,6 +46,49 @@ function fixture() {
 }
 
 const song = (title) => ({ audio: { file_id: 'private_' + title, title, mime_type: 'audio/mpeg' } });
+
+test('a private MP3 can only be sent once and only to the authenticated bot chat', async (t) => {
+    let removed = 0, delivered = 0;
+    const uploads = {
+        async prepare() { return 'https://example.test/temporary'; },
+        async read() { return new Blob([new Uint8Array([255, 251, 144, 0])]); },
+        async remove() { removed++; },
+    };
+    const { call, login } = fixture(uploads);
+    const a = await login(111), b = await login(222);
+    const library = (await call('list', { cookie: a })).headers.get('X-Library');
+    const headers = { 'X-Library': library, 'X-Size': '4', cookie: a };
+    assert.equal((await call('prepare-mix')).status, 401);
+    assert.equal((await call('prepare-mix', { ...headers, cookie: b })).status, 403);
+    assert.equal((await call('prepare-mix', { ...headers, 'X-Size': '50000000' })).status, 413);
+    const { id } = await (await call('prepare-mix', headers)).json();
+    assert.equal((await call('prepare-mix', headers)).status, 429);
+    t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+        assert.ok(url.endsWith('/sendAudio'));
+        assert.equal(body.get('chat_id'), '111');
+        assert.equal(body.get('audio').type, 'audio/mpeg');
+        assert.equal(body.get('title'), 'Тест');
+        delivered++;
+        return Response.json({ ok: true });
+    });
+    const send = (cookie) => call('send-mix', { cookie, 'X-Mix': id, 'X-Chat': '222', 'X-Title': encodeURIComponent('Тест') });
+    assert.ok(!(await send(b)).ok);
+    const responses = await Promise.all([send(a), send(a)]);
+    assert.equal(responses.filter(r => r.status === 204).length, 1);
+    assert.equal(delivered, 1);
+    assert.equal(removed, 1);
+});
+
+test('old playlists can enable bot delivery with /player without replacing the session', async () => {
+    const { call, send, inbox } = fixture({ async prepare() { return 'https://example.test/temporary'; } });
+    const code = await inbox.issue(account(token, 111));
+    const cookie = (await call('connect', { 'X-Code': code })).headers.get('set-cookie').split(';')[0];
+    const library = (await call('list', { cookie })).headers.get('X-Library');
+    const prepare = () => call('prepare-mix', { cookie, 'X-Library': library, 'X-Size': '1024' });
+    assert.equal((await prepare()).status, 409);
+    await send(111, 12, { text: '/player' });
+    assert.equal((await prepare()).status, 200);
+});
 
 test('only Telegram can submit private messages and a code can only be used once', async () => {
     const { call, issue, send } = fixture();

@@ -115,7 +115,7 @@
                 <canvas id="view" data-i18n-attr="aria-label:visual" aria-label="Визуализация"></canvas>
                 <div class="empty" id="empty">
                     <p class="empty-title" data-i18n="emptyTitle">Перетащите сюда музыку</p>
-                    <p class="muted" data-i18n="emptyText">mp3, flac, wav, ogg, m4a — файлы не покидают ваш компьютер</p>
+                    <p class="muted" data-i18n="emptyText">mp3, flac, wav, ogg, m4a — обработка на устройстве</p>
                     <label class="primary"><input type="file" id="files" accept="audio/*,.mp3,.flac,.wav,.ogg,.m4a,.opus" multiple hidden><span data-i18n="choose">Выбрать файлы</span></label>
                     <button type="button" class="ghost" id="radioStart" data-i18n="radioStart">Или включить lo-fi FM</button>
                 </div>
@@ -140,6 +140,7 @@
             </div>
 
             <div id="telegram">
+                <button class="ghost small" id="background" type="button" data-i18n="background" hidden>Слушать в фоне</button>
                 <button class="ghost small" id="tgStart" type="button">
                     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
                         <path d="M1 7 15 1 11 15 7 10 1 7ZM7 10 12 4"/>
@@ -179,6 +180,18 @@
             <p class="hint muted" data-i18n="shortcuts">Пробел — пауза · ← → — перемотка · ↑ ↓ — трек · − + — громкость · M — без звука · Q — радио · N — пресет · R — случайный · L — замок · F — экран</p>
         </section>
     </main>
+
+    <dialog id="player" aria-labelledby="playerTitle">
+        <strong id="playerTitle"></strong>
+        <p data-i18n="playerHint">Нажмите ▶ и сверните браузер. Играет один трек с выбранными эффектами.</p>
+        <audio id="nativeAudio" controls preload="auto"></audio>
+        <p class="note" role="status" id="mixStatus"></p>
+        <div class="row">
+            <button type="button" id="sendMix" class="primary" data-i18n="sendMix">Отправить в Telegram</button>
+            <button type="button" id="saveMix" class="ghost" data-i18n="mp3">Скачать MP3</button>
+        </div>
+        <button type="button" id="back" class="ghost" data-i18n="back">К плейлисту</button>
+    </dialog>
 
     <footer class="foot muted">
         <a href="https://github.com/oxolegit">oxolegit</a>

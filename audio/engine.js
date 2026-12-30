@@ -103,6 +103,7 @@ export class Engine {
         this.decoding = null;
         this.buffer = null;
         this.node = null;
+        this.playRequest = null;
         if (this.buffered) {
             this.audio.muted = true;
             const a = this.audio;
@@ -116,6 +117,9 @@ export class Engine {
     // The audio graph needs a user gesture in most browsers, so it is built on first play.
     ensure() {
         if (this.ctx) return;
+        try {
+            if (navigator.audioSession) navigator.audioSession.type = 'playback';
+        } catch {}
         const ctx = new AudioContext();
         this.input = ctx.createGain();
         if (!this.buffered) ctx.createMediaElementSource(this.audio).connect(this.input);
@@ -136,6 +140,15 @@ export class Engine {
         this.gain.gain.value = this.level;
         this.chain.output.connect(this.gain).connect(ctx.destination);
         this.ctx = ctx;
+        ctx.addEventListener('statechange', () => {
+            if (ctx.state === 'running') {
+                if (this.buffered && !this.radio && this.playing) this.startBuffer();
+            } else if (this.playing && !this.starting) {
+                // Do not let a muted media clock advance while the OS has stopped sound.
+                this.pause();
+            }
+            this.onStateChange?.();
+        });
     }
 
     // The processed sound before the volume, for the video export: muting the speakers does
@@ -152,17 +165,19 @@ export class Engine {
     // Lo-fi FM instead of the track: same chain, analysers and volume. The player stays paused.
     radioOn() {
         this.ensure();
-        this.audio.pause();
+        this.pause();
         this.radio ??= new LofiRadio(this.ctx, this.input);
         return this.radio;
     }
 
     radioOff() {
+        this.cancelPlay();
         this.radio?.dispose();
         this.radio = null;
     }
 
     unload() {
+        this.cancelPlay();
         this.audio.pause();
         this.audio.removeAttribute('src');
         this.audio.load();
@@ -171,6 +186,7 @@ export class Engine {
     }
 
     load(file) {
+        this.cancelPlay();
         if (this.url) URL.revokeObjectURL(this.url);
         this.url = URL.createObjectURL(file);
         this.audio.src = this.url;
@@ -181,12 +197,54 @@ export class Engine {
     }
 
     async play() {
+        if (this.starting || (!this.radio && !this.file)) return;
         this.ensure();
-        if (this.ctx.state === 'suspended') await this.ctx.resume();
+        const request = this.playRequest = new AbortController();
+        this.onStateChange?.();
+        // A browser may leave resume() pending indefinitely after an interruption.
+        // Bound startup and invalidate delayed completions on pause or track change.
+        const timeout = setTimeout(() => request.abort(new Error('Playback timed out')), 20000);
+        const cancelled = new Promise((_, reject) => {
+            request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true });
+        });
+        try {
+            await Promise.race([this.startPlayback(request.signal), cancelled]);
+        } catch (error) {
+            if (request !== this.playRequest) return;
+            this.audio.pause();
+            throw error;
+        } finally {
+            clearTimeout(timeout);
+            if (request === this.playRequest) {
+                this.playRequest = null;
+                this.onStateChange?.();
+            }
+        }
+    }
+
+    async startPlayback(signal) {
+        if (this.ctx.state !== 'running') await this.ctx.resume();
+        if (signal.aborted) return;
         if (this.radio) return this.radio.play();
         if (this.buffered) await this.decode();
+        if (signal.aborted) return;
         this.applyRate();
-        return this.audio.play();
+        await this.audio.play();
+    }
+
+    get starting() { return !!this.playRequest; }
+
+    cancelPlay() {
+        this.playRequest?.abort();
+        this.playRequest = null;
+        this.stopBuffer();
+    }
+
+    // Safari can leave the buffer source out of step with the element after a screen lock.
+    restore() {
+        if (this.starting || !this.playing || !this.ctx) return;
+        if (this.ctx.state !== 'running') return this.pause();
+        if (this.buffered && !this.radio) this.startBuffer();
     }
 
     // Decoded once per track, on first play; a track switched away from meanwhile is dropped.
@@ -195,13 +253,19 @@ export class Engine {
         if (!file) return Promise.resolve();
         this.decoding ??= file.arrayBuffer()
             .then((data) => this.ctx.decodeAudioData(data))
-            .then((buffer) => { if (this.file === file) this.buffer = buffer; });
+            .then((buffer) => { if (this.file === file) this.buffer = buffer; })
+            .catch((error) => {
+                if (this.file === file) {
+                    this.decoding = null;
+                    throw error;
+                }
+            });
         return this.decoding;
     }
 
     startBuffer() {
         this.stopBuffer();
-        if (!this.buffer || !this.ctx) return;
+        if (!this.buffer || !this.ctx || this.audio.paused || this.radio) return;
         const node = this.ctx.createBufferSource();
         node.buffer = this.buffer;
         node.playbackRate.value = this.audio.playbackRate;
@@ -218,12 +282,13 @@ export class Engine {
     }
 
     pause() {
+        this.cancelPlay();
         if (this.radio) return this.radio.pause();
         this.audio.pause();
     }
 
     seek(t) {
-        if (!this.radio && Number.isFinite(this.audio.duration)) this.audio.currentTime = Math.max(0, Math.min(this.audio.duration, t));
+        if (!this.radio && Number.isFinite(t) && Number.isFinite(this.audio.duration)) this.audio.currentTime = Math.max(0, Math.min(this.audio.duration, t));
     }
 
     set(settings) {

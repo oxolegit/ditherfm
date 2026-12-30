@@ -567,6 +567,21 @@ button:disabled {
     padding: 0 var(--gutter) var(--gutter);
 }
 
+#player {
+    margin: auto;
+    background: var(--bg);
+    color: var(--fg);
+    border: 1px solid var(--fg);
+    width: min(94vw, 32rem);
+    padding: 1.25rem;
+    overflow-wrap: anywhere;
+}
+
+#player::backdrop { background: rgb(0 0 0 / 55%); }
+#player[open] { display: grid; gap: 1rem; }
+#player audio { width: 100%; min-width: 0; }
+#player button { min-height: 44px; flex: auto; }
+
 /* ─── Narrow screens: picture first, settings after ─────────────────────────────── */
 @media (max-width: 800px) {
     :root {
@@ -579,16 +594,63 @@ button:disabled {
 
     .app {
         grid-template-columns: minmax(0, 1fr);
-        gap: 2rem;
-        padding-top: 1.5rem;
+        gap: 0.8rem;
+        padding-top: 1rem;
     }
 
-    .stage {
-        order: -1;
+    .stage { display: contents; }
+    .panel { order: 1; margin-top: 1rem; }
+
+    .frame:not(:fullscreen) {
+        aspect-ratio: 5 / 4;
+        max-height: 38svh;
+        min-height: 245px;
     }
 
-    .frame {
-        aspect-ratio: 1;
+    .empty { padding: 0.6rem; }
+    .transport {
+        display: grid;
+        grid-template-columns: 1fr 1.4fr 1fr 44px;
+        grid-template-areas:
+            "seek seek time time"
+            "prev play next radio"
+            "volume volume full full";
+        gap: 5px;
+        background: var(--bg);
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--line);
+    }
+
+    #seek { grid-area: seek; min-width: 0; }
+    #time { grid-area: time; white-space: nowrap; }
+    #play { grid-area: play; min-width: 0; }
+    #prev { grid-area: prev; }
+    #next { grid-area: next; }
+    #radio { grid-area: radio; }
+    #fullscreen { grid-area: full; }
+    .volume { grid-area: volume; min-width: 0; }
+    .transport .volume input { flex: 1; width: 0; }
+    .transport button { padding-inline: 3px; }
+    .app button:not(.swatch), .app select, .app input[type="range"], .app label.ghost, .empty .primary {
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+    .app label.ghost, .empty .primary { display: inline-flex; align-items: center; }
+    .tracks .drop { min-width: 44px; }
+    .tracks .pick { align-items: center; }
+    .queue-head { flex-wrap: wrap; }
+    #tgCode, #youtubeUrl, .app select { font-size: 16px; }
+    #tgStatus { flex: 1 1 12rem; }
+    #background { flex-grow: 1; }
+    #tgStatus[data-i18n="tgReady"] { order: 1; flex-basis: 100%; }
+
+    @media (min-height: 560px) {
+        .transport {
+            position: sticky;
+            top: env(safe-area-inset-top, 0px);
+            z-index: 2;
+        }
+        html { scroll-padding-top: 164px; }
     }
 
     .hint {

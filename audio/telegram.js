@@ -1,8 +1,31 @@
 const storage = 'ditherfm:telegram';
-const post = (action, headers, signal) => fetch('/api/telegram', {
-    method: 'POST', headers: { 'X-Ditherfm': action, ...headers }, signal,
-    cache: 'no-store', redirect: 'error',
-});
+export let library = null;
+// Bound both the response wait and the download, including on mobile network changes.
+function post(action, headers, signal) {
+    const delay = action === 'audio' ? 75000 : action === 'send-mix' ? 110000 : 20000;
+    if (AbortSignal.timeout && AbortSignal.any) {
+        const timeout = AbortSignal.timeout(delay);
+        signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    } else {
+        // Older mobile WebKit has no AbortSignal.any().
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        const timer = setTimeout(abort, delay);
+        const parent = signal;
+        controller.signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            parent?.removeEventListener('abort', abort);
+        }, { once: true });
+        if (parent?.aborted) abort();
+        else parent?.addEventListener('abort', abort, { once: true });
+        signal = controller.signal;
+    }
+    return fetch('/api/telegram', {
+        method: 'POST', headers: { 'X-Ditherfm': action, ...headers },
+        signal,
+        cache: 'no-store', redirect: 'error',
+    });
+}
 
 export async function telegramFile(item, signal) {
     const response = await post('audio', { 'X-Track': item.remote }, signal);
@@ -19,6 +42,26 @@ export async function removeTelegram(key) {
     if (response.status !== 204) throw new Error('Removal failed');
 }
 
+export async function sendTelegramMix(file, owner, signal) {
+    if (!owner || library !== owner) return 'sendReconnect';
+    const response = await post('prepare-mix', { 'X-Size': String(file.size), 'X-Library': owner }, signal);
+    if (!response.ok) return ({
+        401: 'sendReconnect', 403: 'sendReconnect', 409: 'sendEnable',
+        413: 'sendLarge', 429: 'sendWait',
+    })[response.status] || 'sendError';
+    const { id, url } = await response.json();
+    const upload = await fetch(url, {
+        method: 'PUT', body: file, credentials: 'omit', redirect: 'error',
+        referrerPolicy: 'no-referrer', signal,
+    });
+    if (!upload.ok) return 'sendError';
+    if (library !== owner) return 'sendReconnect';
+    const sent = await post('send-mix', {
+        'X-Mix': id, 'X-Title': encodeURIComponent(file.name.replace(/\.mp3$/i, '')),
+    }, signal);
+    return sent.status === 204 ? 'sent' : 'sendError';
+}
+
 export async function startTelegram(sync, t) {
     const $ = (name) => document.getElementById('tg' + name);
     const start = $('Start'), stop = $('Disconnect'), pair = $('Pair'), form = $('Manual');
@@ -28,7 +71,18 @@ export async function startTelegram(sync, t) {
     };
     const show = (key) => label($('Status'), key);
     let timer, controller, connected = false;
+    function refresh() {
+        if (!connected) return;
+        controller.abort();
+        clearTimeout(timer);
+        controller = new AbortController();
+        if (!document.hidden) poll(controller.signal);
+    }
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    window.addEventListener('pageshow', (event) => { if (event.persisted) refresh(); });
     function reset(key = '') {
+        library = null;
         controller?.abort();
         clearTimeout(timer);
         sync([]);
@@ -62,6 +116,7 @@ export async function startTelegram(sync, t) {
                 if (!response.ok) throw new Error('Inbox unavailable');
                 const tracks = await response.json();
                 if (signal.aborted) return;
+                library = response.headers.get('X-Library');
                 sync(tracks);
                 show('tgReady');
             } catch {
@@ -70,7 +125,7 @@ export async function startTelegram(sync, t) {
                 delay = 20000;
             }
         }
-        if (!signal.aborted) timer = setTimeout(() => poll(signal), delay);
+        if (!signal.aborted && !document.hidden) timer = setTimeout(() => poll(signal), delay);
     }
     start.onclick = async () => {
         controller = new AbortController();

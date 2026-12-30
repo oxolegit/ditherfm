@@ -3,8 +3,9 @@
 import { Engine, MODES, LIMITS, modeOf, semitones, clampSetting } from './audio/engine.js';
 import { createFeatures } from './audio/features.js';
 import { Playlist } from './audio/playlist.js';
+import { bindMediaKeys, checkpoint, restoreSelection, updatePosition } from './audio/session.js';
 import { youtubeId } from './audio/youtube.js';
-import { startTelegram, telegramFile, removeTelegram } from './audio/telegram.js';
+import { startTelegram, telegramFile, removeTelegram, library, sendTelegramMix } from './audio/telegram.js';
 import { renderTrack } from './audio/wav.js';
 import { Pipeline } from './viz/pipeline.js';
 import { VideoRecorder, videoTypes, VIDEO_SIZES, VIDEO_FPS, defaultVideo, parseSize, videoBitrate } from './viz/record.js';
@@ -37,7 +38,7 @@ const els = {
     video: $('video'), videoSize: $('videoSize'), videoFps: $('videoFps'), videoCodec: $('videoCodec'), videoHint: $('videoHint'),
     frame: $('frame'), view: $('view'), empty: $('empty'), dropHint: $('dropHint'), fail: $('fail'), files: $('files'), moreFiles: $('moreFiles'),
     meta: $('meta'), play: $('play'), prev: $('prev'), next: $('next'), seek: $('seek'), time: $('time'), fullscreen: $('fullscreen'),
-    radio: $('radio'), radioStart: $('radioStart'),
+    radio: $('radio'), radioStart: $('radioStart'), background: $('background'),
     queue: $('queue'), tracks: $('tracks'), repeat: $('repeat'), volume: $('volume'), mute: $('mute'),
 };
 
@@ -74,12 +75,15 @@ function loadSettings() {
 }
 
 let saveTimer = 0;
+function saveNow() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    const { lang, volume, ...rest } = state;
+    try { localStorage.setItem(KEY, JSON.stringify({ ...rest, vol: volume })); } catch {}
+}
 function save() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-        const { lang, volume, ...rest } = state;
-        try { localStorage.setItem(KEY, JSON.stringify({ ...rest, vol: volume })); } catch {}
-    }, 300);
+    saveTimer = setTimeout(saveNow, 300);
 }
 
 const t = () => STRINGS[state.lang];
@@ -137,18 +141,41 @@ function addFiles(files, autoplay = true) {
     renderQueue();
 }
 
-let pendingTrack = null;
+const positionKey = 'ditherfm:position';
+let pendingTrack = null, resumePosition = 0, lastSaved = 0;
+function rememberPosition() {
+    if (engine.radio || pendingTrack || engine.file !== playlist.current?.file) return;
+    const mark = checkpoint(playlist.current, mix && nativeAudio.readyState ? {
+        currentTime: nativeAudio.currentTime * mix.rate, duration: engine.audio.duration, ended: nativeAudio.ended,
+    } : engine.audio);
+    if (mark) {
+        try { sessionStorage.setItem(positionKey, JSON.stringify(mark)); } catch {}
+        lastSaved = Date.now();
+    }
+}
+
 function syncTelegram(tracks) {
+    if (mix && mix.owner !== library) closePlayer();
     const current = playlist.current;
     if (!playlist.syncTelegram(tracks)) return;
+    let position = 0;
+    if (!current && tracks.length && !engine.radio) {
+        try { position = restoreSelection(playlist, JSON.parse(sessionStorage.getItem(positionKey))); } catch {}
+    }
+    if (!tracks.length) {
+        try { sessionStorage.removeItem(positionKey); } catch {}
+    }
     if (playlist.current !== current) {
-        if (!engine.radio) return load(false);
+        if (!engine.radio) return load(false, position);
         if (current?.remote) engine.unload();
     }
     renderQueue();
 }
 
-async function load(autoplay) {
+async function load(autoplay, position = 0) {
+    if (mix) closePlayer();
+    seeking = false;
+    resumePosition = position;
     pendingTrack?.abort();
     pendingTrack = null;
     const item = playlist.current;
@@ -160,6 +187,14 @@ async function load(autoplay) {
     if (item.remote && !item.file) {
         const request = pendingTrack = new AbortController();
         engine.unload();
+        // Safari needs a gesture to resume Web Audio. Do this before the network wait.
+        if (autoplay && engine.buffered && typeof AudioContext !== 'undefined') {
+            try {
+                engine.ensure();
+                if (engine.ctx.state !== 'running') engine.ctx.resume().catch(() => {});
+            } catch {}
+        }
+        mediaTitle(item.name);
         renderQueue();
         renderTransport();
         updateMeta();
@@ -180,7 +215,7 @@ async function load(autoplay) {
     }
     engine.load(item.file);
     if (autoplay) play();
-    if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: item.name, artist: 'ditherfm' });
+    mediaTitle(item.name);
     renderQueue();
     renderTransport();
     updateMeta();
@@ -193,22 +228,28 @@ function play() {
     }
     engine.play().then(() => {
         // The radio has no player events of its own.
-        if (engine.radio) recording?.resume(), renderTransport();
+        if (engine.radio && engine.playing) recording?.resume(), renderTransport();
     }, (error) => {
         if (error?.name !== 'AbortError') fail(t().playError);
     });
 }
 
 function pause() {
+    if (pendingTrack) {
+        pendingTrack.abort();
+        pendingTrack = null;
+        renderQueue();
+    }
     engine.pause();
-    if (engine.radio) recording?.pause(), renderTransport();
+    renderTransport();
+    if (engine.radio) recording?.pause();
 }
 
-const togglePlay = () => (engine.playing ? pause() : play());
+const togglePlay = () => (pendingTrack || engine.playing || engine.starting ? pause() : play());
 
 function stop() {
     engine.unload();
-    if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+    mediaTitle(null);
     renderQueue();
     renderTransport();
     updateMeta();
@@ -223,15 +264,24 @@ function step(dir) {
 
 function renderTransport() {
     const radio = !!engine.radio, has = !!playlist.current || radio;
-    els.play.disabled = !has || !!pendingTrack;
-    els.seek.disabled = els.prev.disabled = els.next.disabled = !has || radio;
+    els.play.disabled = !has;
+    els.prev.disabled = els.next.disabled = !has || radio;
+    els.seek.disabled = !playlist.current?.file || radio || !Number.isFinite(engine.audio.duration);
     els.wav.disabled = els.mp3.disabled = !playlist.current?.file || radio || !!exporting;
+    els.background.hidden = !playlist.current?.file || radio || !player.showModal;
+    els.background.disabled = !!exporting || !!recording;
     els.radio.setAttribute('aria-pressed', String(radio));
     els.rate.disabled = radio;
     els.rate.title = radio ? t().radioSpeed : '';
     els.video.disabled = (!radio && !playlist.current?.file) || !videoType || !pipeline;
-    els.play.firstElementChild.textContent = engine.playing ? t().pause : t().play;
-    els.play.firstElementChild.dataset.i18n = engine.playing ? 'pause' : 'play';
+    const action = pendingTrack ? 'cancelLoad' : engine.playing || engine.starting ? 'pause' : 'play';
+    els.play.firstElementChild.textContent = t()[action];
+    els.play.firstElementChild.dataset.i18n = action;
+    if (mix) return;
+    try {
+        if (navigator.mediaSession) navigator.mediaSession.playbackState = !has ? 'none' : engine.playing ? 'playing' : 'paused';
+    } catch {}
+    updatePosition(navigator.mediaSession, !radio && has ? engine.audio : null);
     els.empty.hidden = has;
     renderTime();
 }
@@ -319,16 +369,28 @@ function renderQueue() {
 }
 
 const audio = engine.audio;
+engine.onStateChange = renderTransport;
 audio.addEventListener('play', () => {
     recording?.resume();
     renderTransport();
 });
 audio.addEventListener('pause', () => {
+    rememberPosition();
     recording?.pause();
     renderTransport();
 });
-audio.addEventListener('timeupdate', renderTime);
-audio.addEventListener('loadedmetadata', renderTime);
+audio.addEventListener('timeupdate', () => {
+    renderTime();
+    if (Date.now() - lastSaved > 5000) rememberPosition();
+});
+audio.addEventListener('loadedmetadata', () => {
+    if (resumePosition) engine.seek(resumePosition);
+    resumePosition = 0;
+    renderTransport();
+});
+for (const event of ['seeked', 'ratechange', 'playing']) audio.addEventListener(event, () => {
+    if (!engine.radio && !mix) updatePosition(navigator.mediaSession, audio);
+});
 audio.addEventListener('ended', () => {
     // A recording covers one track: it ends here instead of moving on.
     if (recording) return finishVideo();
@@ -350,6 +412,11 @@ els.seek.addEventListener('input', () => {
 els.seek.addEventListener('change', () => {
     seeking = false;
     engine.seek(+els.seek.value * audio.duration);
+    renderTime();
+});
+for (const event of ['pointercancel', 'blur']) els.seek.addEventListener(event, () => {
+    seeking = false;
+    renderTime();
 });
 els.repeat.addEventListener('click', () => {
     playlist.repeat = state.repeat = !playlist.repeat;
@@ -432,13 +499,92 @@ window.addEventListener('drop', (e) => {
     addFiles(e.dataTransfer.files);
 });
 
-if ('mediaSession' in navigator) {
-    const ms = navigator.mediaSession;
-    ms.setActionHandler('play', play);
-    ms.setActionHandler('pause', pause);
-    ms.setActionHandler('previoustrack', () => step(-1));
-    ms.setActionHandler('nexttrack', () => step(1));
+function mediaTitle(title) {
+    if (!navigator.mediaSession || typeof MediaMetadata === 'undefined') return;
+    try {
+        navigator.mediaSession.metadata = title ? new MediaMetadata({
+            title, artist: 'ditherfm', artwork: [{ src: '/apple-touch-icon.png', type: 'image/png' }],
+        }) : null;
+    } catch {}
 }
+
+const mediaKeys = {
+    play, pause, stop: () => { pause(); engine.seek(0); },
+    previoustrack: () => step(-1), nexttrack: () => step(1),
+    seekto: ({ seekTime }) => engine.seek(seekTime),
+    seekbackward: ({ seekOffset }) => engine.seek(audio.currentTime - (seekOffset || 10)),
+    seekforward: ({ seekOffset }) => engine.seek(audio.currentTime + (seekOffset || 10)),
+};
+bindMediaKeys(navigator.mediaSession, mediaKeys);
+
+// A standalone element plays the finished mix even if Web Audio is suspended.
+// Return the media keys to the browser while its native controls are active.
+const player = $('player'), nativeAudio = $('nativeAudio');
+let mix = null;
+function openPlayer(item, file, rate) {
+    player.showModal();
+    pause();
+    mix = { item, file, rate, owner: library, url: URL.createObjectURL(file) };
+    $('playerTitle').textContent = file.name;
+    $('sendMix').hidden = !library;
+    $('sendMix').disabled = false;
+    $('mixStatus').textContent = library ? t().sendHint : t().sendConnect;
+    bindMediaKeys(navigator.mediaSession, Object.fromEntries(Object.keys(mediaKeys).map(key => [key, null])));
+    try { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'none'; } catch {}
+    updatePosition(navigator.mediaSession, null);
+    nativeAudio.src = mix.url;
+    nativeAudio.muted = engine.muted;
+    try { nativeAudio.volume = engine.volume ** 2; } catch {}
+    mix.position = audio.ended ? 0 : audio.currentTime / rate;
+    cancelAnimationFrame(animation);
+}
+
+function closePlayer() {
+    if (!mix) return;
+    mix.transfer?.abort();
+    nativeAudio.pause();
+    if (playlist.current === mix.item && nativeAudio.readyState) {
+        engine.seek(nativeAudio.ended ? 0 : nativeAudio.currentTime * mix.rate);
+    }
+    URL.revokeObjectURL(mix.url);
+    mix = null;
+    nativeAudio.removeAttribute('src');
+    nativeAudio.load();
+    player.close();
+    bindMediaKeys(navigator.mediaSession, mediaKeys);
+    restoreView();
+}
+
+$('back').onclick = closePlayer;
+player.addEventListener('cancel', (event) => { event.preventDefault(); closePlayer(); });
+$('saveMix').onclick = () => download(mix.file, mix.file.name);
+$('sendMix').onclick = async () => {
+    const current = mix;
+    const transfer = current.transfer = new AbortController();
+    const timer = setTimeout(() => transfer.abort(), 240000);
+    $('sendMix').disabled = true;
+    $('mixStatus').textContent = t().sending;
+    let result = 'sendError';
+    try {
+        result = await sendTelegramMix(current.file, current.owner, transfer.signal);
+    } catch {} finally {
+        clearTimeout(timer);
+        if (mix === current) {
+            $('mixStatus').textContent = t()[result];
+            $('sendMix').disabled = result === 'sent';
+        }
+    }
+};
+nativeAudio.addEventListener('loadedmetadata', () => {
+    if (mix && mix.position > 0) nativeAudio.currentTime = mix.position;
+});
+nativeAudio.addEventListener('timeupdate', () => {
+    if (mix && Date.now() - lastSaved > 5000) rememberPosition();
+});
+nativeAudio.addEventListener('pause', () => { if (mix) rememberPosition(); });
+nativeAudio.addEventListener('error', () => {
+    if (mix) { closePlayer(); fail(t().playError); }
+});
 
 // ─── Audio export ───────────────────────────────────────────────────────────────────
 let exporting = null, audioProgress = 0;
@@ -471,8 +617,13 @@ async function exportAudio(format) {
     renderTransport();
     showAudioProgress(0);
     try {
-        const blob = await renderTrack(item.file, settings, showAudioProgress, format);
-        download(blob, exportName(item, settings, format));
+        const ext = format === 'background' ? 'mp3' : format;
+        const blob = await renderTrack(item.file, settings, showAudioProgress, ext);
+        const name = exportName(item, settings, ext);
+        if (format !== 'background') download(blob, name);
+        else if (item === playlist.current && !engine.radio && !recording) {
+            openPlayer(item, new File([blob], name, { type: 'audio/mpeg' }), settings.rate);
+        }
     } catch {
         fail(t().audioError);
     } finally {
@@ -484,6 +635,7 @@ async function exportAudio(format) {
 
 els.wav.addEventListener('click', () => exportAudio('wav'));
 els.mp3.addEventListener('click', () => exportAudio('mp3'));
+els.background.addEventListener('click', () => exportAudio('background'));
 
 // ─── Video export ───────────────────────────────────────────────────────────────────
 const types = videoTypes(), videoType = types[0] || null;
@@ -639,7 +791,7 @@ function radioOn() {
         renderTime();
         if (recording) renderVideo();
     };
-    if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: t().radioTitle, artist: 'ditherfm' });
+    mediaTitle(t().radioTitle);
     play();
     renderQueue();
     renderTransport();
@@ -785,6 +937,7 @@ function updateMeta() {
     els.meta.textContent = parts.join(' · ') || ' ';
 }
 
+const mobile = matchMedia('(max-width: 800px)');
 function resize() {
     if (!pipeline) return;
     // At 1080p one "pixel" of the setting is two video pixels, as on a 2× screen.
@@ -793,7 +946,7 @@ function resize() {
         return pipeline.resize(w / scale, h / scale, scale, state.px);
     }
     const r = els.view.getBoundingClientRect();
-    pipeline.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2), state.px);
+    pipeline.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, mobile.matches ? 1.5 : 2), state.px);
 }
 new ResizeObserver(resize).observe(els.frame);
 
@@ -803,8 +956,13 @@ const freq = [new Float32Array(FFT / 2), new Float32Array(FFT / 2)];
 const waves = [new Float32Array(FFT), new Float32Array(FFT)];
 const mag = new Float32Array(FFT / 2);
 
-let last = performance.now(), clock = 0;
+let last = performance.now(), clock = 0, animation = 0;
 function frame(now) {
+    if (document.hidden || !pipeline || mix) return;
+    if (mobile.matches && !recording && now - last < 32) {
+        animation = requestAnimationFrame(frame);
+        return;
+    }
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     clock += dt;
@@ -819,8 +977,43 @@ function frame(now) {
     } else a = features.idle(dt);
     const { params, snippet } = director.update(dt, a, clock);
     pipeline.render(params, snippet, a, clock, { ...look(), dither: state.dither });
-    requestAnimationFrame(frame);
+    animation = requestAnimationFrame(frame);
 }
+
+function suspendView() {
+    cancelAnimationFrame(animation);
+    seeking = false;
+    rememberPosition();
+    if (saveTimer) saveNow();
+}
+
+function restoreView() {
+    if (document.hidden || mix) return;
+    seeking = false;
+    engine.restore();
+    renderTransport();
+    updateMeta();
+    cancelAnimationFrame(animation);
+    last = performance.now();
+    if (pipeline) animation = requestAnimationFrame(frame);
+}
+
+document.addEventListener('visibilitychange', () => document.hidden ? suspendView() : restoreView());
+window.addEventListener('pagehide', suspendView);
+window.addEventListener('pageshow', (event) => { if (event.persisted) restoreView(); });
+els.view.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault();
+    cancelAnimationFrame(animation);
+    pipeline = null;
+    renderTransport();
+});
+els.view.addEventListener('webglcontextrestored', () => {
+    try {
+        pipeline = new Pipeline(els.view);
+        resize();
+        restoreView();
+    } catch { fail(t().noWebgl); }
+});
 
 // ─── Full screen ────────────────────────────────────────────────────────────────────
 function toggleFullscreen() {
@@ -839,6 +1032,7 @@ els.frame.addEventListener('mousemove', () => {
 
 // ─── Keyboard ───────────────────────────────────────────────────────────────────────
 document.addEventListener('keydown', (e) => {
+    if (mix) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.closest?.('input, select, textarea')) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -890,5 +1084,5 @@ renderLook();
 director.set(presetFromId(state.preset) || PRESETS[Math.floor(Math.random() * PRESETS.length)], { instant: true });
 if (pipeline) {
     resize();
-    requestAnimationFrame(frame);
+    animation = requestAnimationFrame(frame);
 }
